@@ -1,0 +1,85 @@
+{
+    "coordinateSpace": "normalized map coordinates from 0.0 to 1.0",
+    "layoutFormatVersion": 1,
+    "note": "Visual placement only. Do not use coordinates to calculate travel distances.",
+    "stations": [
+        {
+            "id": "checkmate",
+            "mapX": 0.5809784333475916,
+            "mapY": 0.5145935574474478,
+            "name": "Checkmate"
+        },
+        {
+            "id": "patch-city",
+            "mapX": 0.6111845100934141,
+            "mapY": 0.6339363740059516,
+            "name": "Patch City"
+        },
+        {
+            "id": "gaslight",
+            "mapX": 0.5020230355145414,
+            "mapY": 0.8001539973278647,
+            "name": "Gaslight"
+        },
+        {
+            "id": "rat",
+            "mapX": 0.16533399748322147,
+            "mapY": 0.6740055714796171,
+            "name": "Rat"
+        },
+        {
+            "id": "endgame",
+            "mapX": 0.9311075573266219,
+            "mapY": 0.8110289662565249,
+            "name": "Endgame"
+        },
+        {
+            "id": "orbituary",
+            "mapX": 0.290613639541387,
+            "mapY": 0.3912563793344519,
+            "name": "Orbituary"
+        },
+        {
+            "id": "megumi",
+            "mapX": 0.8183506361856823,
+            "mapY": 0.12372728879256778,
+            "name": "Megumi"
+        },
+        {
+            "id": "starlight",
+            "mapX": 0.32506204558165547,
+            "mapY": 0.4391074563447676,
+            "name": "Starlight"
+        },
+        {
+            "id": "rods",
+            "mapX": 0.8903890520134228,
+            "mapY": 0.5935295876833209,
+            "name": "Rod's"
+        },
+        {
+            "id": "dudley",
+            "mapX": 0.007165827740492181,
+            "mapY": 0.7588327565715883,
+            "name": "Dudley"
+        },
+        {
+            "id": "stanton-gateway",
+            "mapX": 0.910746119966443,
+            "mapY": 0.29990542660949543,
+            "name": "Stanton Gateway"
+        },
+        {
+            "id": "nyx-gateway",
+            "mapX": 0.24519802153243847,
+            "mapY": 0.8175527338895103,
+            "name": "Nyx Gateway"
+        },
+        {
+            "id": "ruin",
+            "mapX": 0.15437115492170023,
+            "mapY": 0.13895952763795677,
+            "name": "Ruin"
+        }
+    ]
+}

@@ -1,0 +1,1317 @@
+Pyro Logistics Planner
+Software Design Specification & Development Roadmap
+Project type: Cross-platform desktop application
+Primary language: C++20
+UI framework: Qt 6
+Build system: CMake
+Target platforms: Windows 10/11 and Linux
+Development assistant: OpenAI Codex
+Application purpose: Star Citizen – Pyro Redwind hauling operations
+
+1. Project Overview
+1.1 Purpose
+Pyro Logistics Planner is a standalone desktop application designed to assist Star Citizen players with casual hauling and logistics officers with organized Redwind hauling events throughout the Pyro system.
+The application provides a visual representation of Pyro, a contract availability editor, fleet configuration and an optimization engine capable of generating efficient routes for multiple vessels simultaneously.
+It has two primary operating modes:
+Casual Mode: Optimize hauling routes for an arbitrary fleet of vessels based primarily on available contracts and travel distances.
+Event Mode: Coordinate multiple teams during organized hauling events, with station claiming, round-based assignments and automatic reassignment of teams that finish their work early.
+The application must be usable offline and must not depend on external services.
+The application must also support generating shareable images of its plans:
+Event Mode must generate an image containing the assignments and tasks of every team.
+Casual Mode must generate a shareable Pyro starmap image showing the fleet's generated routes.
+These images are intended to be distributed to other players outside the application.
+1.2 Design philosophy
+The application is a quick operational aid, not a definitive source of truth for hauling activities.
+Its purpose is to make planning and coordination easier, not to enforce how players conduct their hauling operations.
+The application should prioritize:
+Fast and convenient interaction.
+Operational clarity.
+Efficient fleet-wide routing.
+Minimal officer interaction during planning.
+Visual route representation.
+Deterministic and reproducible calculations.
+Easy manual correction of generated routes.
+One-click task completion and undo.
+Flexible, unrestricted user-defined naming.
+Honest handling of unknown cargo information.
+Easily shareable assignment and route overviews.
+Player freedom to ignore or modify recommendations.
+The application must not become unnecessarily complicated or require players to maintain perfectly synchronized information.
+Players may make decisions in-game that differ from the generated plan. The application should make it easy to adapt to those changes.
+The application is a planning tool, not a live game integration.
+It must not attempt to read game memory, communicate with Star Citizen or automatically retrieve contract availability.
+The officer manually enters available contract counts and manages operational assignments.
+1.3 Scope limitations
+The application does NOT require:
+A database.
+A backend server.
+User accounts.
+Cloud synchronization.
+Network connectivity.
+Automatic contract retrieval.
+Historical contract tracking.
+Persistent event history.
+Persistent contract configurations.
+Persistent route history.
+The only persistent user-generated data is fleet profiles.
+All station information, map positions and distances are defined in the application source code.
+Generated images are exported files, not persistent application state.
+1.4 Convenience over strict enforcement
+The application must not behave like an authoritative logistics management system.
+Examples:
+A player may complete a station even if the application has not recorded every individual contract.
+A team may be marked as finished without requiring every contract to be individually verified.
+The officer may manually reassign work without completing a strict validation workflow.
+Routes may be modified or ignored.
+Contract counts may be approximate.
+Players may continue operating even when the application has incomplete information.
+The application should provide useful warnings where appropriate, but avoid blocking ordinary operations unnecessarily.
+The officer remains responsible for decisions.
+
+2. Technology Stack
+2.1 Required technologies
+Component
+Technology
+Language
+C++20
+UI framework
+Qt 6
+Build system
+CMake
+Compiler
+MSVC / GCC / Clang
+Data serialization
+Qt JSON
+Testing
+Qt Test or GoogleTest
+Map rendering
+Custom Qt 2D renderer
+Image export
+Qt image rendering and PNG export
+Target OS
+Windows 10/11 and Linux
+2.2 Architectural requirements
+The application must be divided into independent subsystems.
+The routing engine must not depend on Qt UI classes.
+The data models should preferably be standard C++ types, with Qt used for application presentation and platform functionality.
+The routing engine must be testable independently of the desktop application.
+Image generation must be independent of the interactive map widget where practical. Exporting an image should use the same underlying map and assignment data without requiring a screenshot of the current application window.
+The application must not require administrator privileges.
+2.3 Proposed architecture
+PyroLogistics/
+│
+├── CMakeLists.txt
+│
+├── src/
+│   ├── Application/
+│   │   ├── Main.cpp
+│   │   └── ApplicationController.*
+│   │
+│   ├── Core/
+│   │   ├── Models/
+│   │   │   ├── Station.*
+│   │   │   ├── ContractSet.*
+│   │   │   ├── Ship.*
+│   │   │   ├── Fleet.*
+│   │   │   ├── Team.*
+│   │   │   └── Route.*
+│   │   │
+│   │   ├── World/
+│   │   │   ├── PyroSystem.*
+│   │   │   ├── StationDefinitions.*
+│   │   │   └── DistanceMatrix.*
+│   │   │
+│   │   ├── Routing/
+│   │   │   ├── RoutingEngine.*
+│   │   │   ├── CasualOptimizer.*
+│   │   │   ├── EventOptimizer.*
+│   │   │   ├── RouteOptimizer.*
+│   │   │   └── RouteValidator.*
+│   │   │
+│   │   └── Persistence/
+│   │       └── FleetProfileSerializer.*
+│   │
+│   └── UI/
+│       ├── MainWindow.*
+│       ├── Map/
+│       │   ├── PyroMapWidget.*
+│       │   ├── MapRenderer.*
+│       │   └── MapInteraction.*
+│       │
+│       ├── Panels/
+│       │   ├── ContractPanel.*
+│       │   ├── FleetPanel.*
+│       │   ├── RoutePanel.*
+│       │   └── EventPanel.*
+│       │
+│       └── Export/
+│           ├── ImageExportService.*
+│           ├── EventAssignmentRenderer.*
+│           └── CasualMapRenderer.*
+│
+└── tests/
+    ├── WorldTests.*
+    ├── DistanceTests.*
+    ├── CasualRoutingTests.*
+    ├── EventRoutingTests.*
+    ├── ImageExportTests.*
+    └── PersistenceTests.*
+
+This structure is a starting point. Codex may improve it when there is a clear architectural benefit, but must preserve the separation of responsibilities.
+
+3. Pyro System Data
+3.1 Static station definitions
+All Pyro station information must be hardcoded.
+There must be no requirement to download station information or retrieve it from an external API.
+Each station must have:
+Unique identifier.
+Display name.
+Map position X.
+Map position Y.
+Optional display metadata.
+Suggested model:
+struct Station
+{
+    std::string id;
+    std::string name;
+
+    float mapX;
+    float mapY;
+};
+
+The initial station list should include all relevant Redwind hauling destinations.
+Known candidate locations include:
+Checkmate Station
+Patch City
+Gaslight
+Rat's Nest
+Endgame
+Orbituary
+Megumi Refueling
+Starlight Service Station
+Rod's Fuel 'N Supplies
+Dudley & Daughters
+The list must be verified before being considered complete.
+The data model must support adding additional stations without requiring changes to the routing algorithms.
+3.2 Static distance definitions
+All station-to-station distances must be hardcoded.
+There must be no distance database, runtime distance download or automatic distance discovery.
+Distances are measured in gigameters (Gm).
+The distance system must be independent of map coordinates.
+Map coordinates represent visual positioning only.
+Actual travel distances must always come from the distance definitions.
+Distance representation
+Use a dedicated distance matrix.
+Conceptually:
+             A       B       C       D
+Station A    0      12.4    31.2    18.7
+Station B   12.4      0     22.1    14.3
+Station C   31.2    22.1      0     10.5
+Station D   18.7    14.3    10.5      0
+
+Values above are illustrative only.
+Distance requirements
+Distances must be stored in Gm.
+A station's distance to itself is zero.
+Initially, distances are symmetric.
+Missing distances must be treated as unavailable, never as zero.
+The routing engine must reject or report routes requiring unavailable distances.
+All station pairs should eventually have defined distances.
+Distances must be easy to update in one central location.
+The implementation should support directional distances in the future, but this is not required for the initial version.
+Distance data completeness
+Until all distances have been manually collected, incomplete station pairs must be supported.
+The application must clearly indicate when a route cannot be fully calculated because of missing distance data.
+It must never silently substitute Euclidean map distance or an invented distance.
+
+4. Contract Management
+4.1 Contract availability
+The application must provide a panel where the officer can configure the number of available contracts at each station.
+Every station in the Pyro system must appear in this panel.
+Each station has an integer contract count.
+The interface must support:
+Incrementing contract counts.
+Decrementing contract counts.
+Direct numerical entry.
+Setting individual stations to zero.
+Resetting all stations.
+Viewing the total number of available contracts.
+Negative contract counts are invalid.
+A contract represents one unit of work, not one cargo container.
+Contract counts are manually maintained operational information and may be approximate.
+4.2 Unknown cargo contents
+The actual cargo contents of contracts at a station are not known before visiting that station.
+This is an important operational limitation.
+The application must not assume that it knows which containers are available at a station or which container sizes a contract will contain.
+Cargo may primarily consist of 32 SCU containers, with smaller filler containers of:
+24 SCU
+16 SCU
+8 SCU
+4 SCU
+2 SCU
+1 SCU
+However, the exact contents and quantities are unknown until a team or ship reaches the station.
+For route safety, the user has explicitly directed the planner to use configurable internal load assumptions: a default of three boxes per pickup contract and a selected maximum box size (default 32 SCU). The maximum actual load is undefined. Use these settings only to approximate ship fill and choose when to drop off. Never show calculated box or cargo estimates in route details or exported images. A positive dropoff count marks a destination station; all selected pickup stations may route to the same destination.
+The application must therefore not present the minimum assumption as observed cargo, predict actual station cargo composition, prefer or avoid stations based on imagined contents, or present estimated availability as known information.
+4.3 Cargo information after arrival
+The application may support recording actual discovered cargo information after arriving at a station.
+If implemented, this information should represent observed cargo rather than a prediction.
+The application may use known cargo information to display:
+Discovered container sizes.
+Actual cargo quantity.
+Actual ship load.
+Remaining physical cargo capacity.
+This information is for operational cargo tracking only.
+It must not retroactively imply that the same information was available during initial route planning.
+The initial version does not require a complete cargo manifest or contract-level cargo tracking system.
+4.4 Contract data lifetime
+Contract availability exists only in application memory.
+It does not need to be saved to disk.
+Closing or restarting the application may discard the current configuration.
+The application must not introduce unnecessary persistence infrastructure for contract data.
+
+5. Fleet Management
+5.1 Fleet profiles
+The application must support creating, editing, saving, loading and deleting fleet profiles.
+A fleet profile represents a reusable configuration of ships and their capabilities.
+This is the only user-generated information that must persist between application sessions.
+Fleet profiles should be stored as JSON files.
+Example:
+{
+    "profileVersion": 1,
+    "name": "Redwind Main Fleet",
+    "ships": [
+        {
+            "id": "ship-001",
+            "name": "Hauler Alpha",
+            "containerCapacity": 4
+        },
+        {
+            "id": "ship-002",
+            "name": "Hauler Bravo",
+            "containerCapacity": 6
+        },
+        {
+            "id": "ship-003",
+            "name": "Hauler Charlie",
+            "containerCapacity": 2
+        }
+    ]
+}
+
+The example is illustrative.
+5.2 Freeform naming
+All user-defined fleet and operational entity names must support freeform text.
+This includes:
+Fleet profile names.
+Ship names.
+Team names.
+Event names.
+Optional round names or labels.
+The application must not enforce predefined naming schemes, naming conventions or restrictive character sets.
+Names should be treated as display text rather than identifiers.
+Internal IDs must remain separate from user-visible names.
+The application should support ordinary Unicode text, spaces, punctuation and numbers in names.
+Names must be safely rendered and serialized.
+Empty names may be allowed where appropriate, but the UI should provide a sensible placeholder so unnamed entities remain distinguishable.
+The application must not require unique names for different ships or teams. Internal IDs provide identity.
+5.3 Ship configuration
+Each ship must contain:
+Property
+Description
+ID
+Unique internal identifier
+Name
+Freeform officer-defined vessel name
+Container capacity
+Number of 32 SCU containers it can transport
+Total SCU capacity
+Derived from container capacity
+A 32 SCU container represents one container slot.
+Total capacity is calculated as:
+Total SCU capacity = Container count × 32
+For example:
+Containers
+Total capacity
+2
+64 SCU
+4
+128 SCU
+6
+192 SCU
+8
+256 SCU
+The container count must be a positive integer.
+Total SCU capacity should be derived rather than independently editable.
+5.4 Fleet profile interface
+The fleet editor must support:
+Creating a ship.
+Removing a ship.
+Renaming a ship.
+Changing container capacity.
+Reordering ships.
+Saving the current fleet profile.
+Loading an existing profile.
+Creating a new profile from the current configuration.
+The application must handle invalid or outdated profile files gracefully.
+The profile format must be versioned to allow future extensions.
+5.5 Fleet profile storage
+Fleet profiles should be stored in an application-specific user configuration directory.
+Use platform-appropriate locations:
+Windows: Application data directory.
+Linux: XDG configuration directory.
+The user must not need administrator permissions to manage profiles.
+No SQLite database or other database system is necessary.
+
+6. Cargo Capacity
+6.1 Physical capacity
+Every ship has a physical cargo capacity expressed in 32 SCU container slots.
+Total capacity is calculated as:
+Total SCU capacity = Container count × 32
+The application may display physical cargo capacity and actual remaining capacity when actual cargo information has been entered.
+6.2 Capacity uncertainty
+Before arriving at a station, the actual cargo contents of its contracts are unknown.
+The application must not pretend to know whether a contract will fit inside a particular ship.
+Physical capacity is a known ship property.
+Cargo demand is only known after the relevant cargo has been discovered.
+These must remain separate concepts.
+The application may display ship capacity, but must not claim that a particular contract will fit based on invented cargo quantities.
+6.3 Actual cargo tracking
+If actual cargo information is entered after arrival, the application may calculate:
+Actual cargo collected.
+Actual cargo remaining to collect.
+Actual ship load.
+Actual remaining capacity.
+Whether the ship has reached its physical capacity.
+Actual cargo calculations must use the recorded container sizes and quantities.
+The application must not infer container composition from contract count.
+
+7. Casual Mode
+7.1 Purpose
+Casual Mode is designed for ordinary hauling sessions without predefined teams or event coordination.
+The officer provides a fleet and contract availability.
+The optimizer calculates the starting location and hauling route for every ship.
+The primary objective is to minimize combined travel distance while distributing available work efficiently.
+7.2 Input configuration
+Casual Mode requires:
+A selected fleet profile.
+Contract counts for each station.
+Optional starting station restrictions.
+If no starting locations are specified, the optimizer must determine suitable starting locations.
+The officer must be able to choose between:
+Allow optimizer to choose starting locations.
+Manually specify starting locations.
+7.3 Optimization requirements
+The optimizer must:
+Assign available contracts across the fleet.
+Minimize unnecessary travel.
+Balance workload where practical.
+Calculate a starting station for every participating vessel.
+Generate an ordered station route for every vessel.
+Calculate individual ship distances.
+Calculate total fleet distance.
+Identify unassigned contracts.
+Identify unused vessels.
+Avoid assigning the same contract twice.
+Respect explicitly configured operational restrictions.
+The optimizer must primarily prioritize contract availability and travel distance.
+Use the user-specified three-box minimum per pickup contract for conservative ship-capacity planning. Batch pickups up to the ship's remaining capacity, then route to a selected destination to unload before collecting the next batch.
+The maximum actual cargo quantity remains unknown; display the assumption clearly and never present it as observed cargo.
+Do not use speculative container sizes or assumed station cargo composition to distribute work.
+7.4 Example
+Available contracts:
+Station
+Contracts
+Checkmate
+8
+Patch City
+4
+Gaslight
+6
+Rat's Nest
+2
+Fleet:
+Ship
+Containers
+Total capacity
+Alpha
+6
+192 SCU
+Bravo
+8
+256 SCU
+Charlie
+4
+128 SCU
+The optimizer distributes available contracts and generates routes based primarily on station distances and operational constraints.
+The planner uses the explicit three-box minimum only for conservative load planning; it does not claim to know actual cargo contents.
+7.5 Route representation
+Every generated ship route must contain:
+Starting station.
+Ordered destination stations.
+Assigned contract count per station.
+Distance between consecutive stations.
+Total route distance.
+Assigned contract total.
+Relevant operational warnings.
+The application must distinguish between the starting station and stations where cargo is collected.
+7.6 Casual Mode image export
+Casual Mode must provide a dedicated action to generate and export a shareable Pyro starmap image.
+The image is intended to be distributed to other players so they can understand the fleet's planned routes without opening the application.
+The generated image must include:
+Pyro map background.
+All relevant station markers.
+Station names.
+Ship starting locations.
+Each ship's assigned route.
+Clear route colors that distinguish different ships.
+Directional route indicators.
+Distance labels in Gm.
+A legend identifying ships and their route colors.
+Where useful, the image should also display:
+Assigned contract counts per station.
+Ship names.
+Total distance per ship.
+Combined fleet distance.
+The exported map should prioritize readability over reproducing every detail of the interactive application.
+Export requirements
+Export to PNG.
+Use a dedicated image renderer rather than taking a screenshot of the application window.
+Support a sufficiently high resolution for sharing and viewing on common desktop and mobile devices.
+Ensure station labels and route distances remain readable.
+Automatically fit the map and routes into the exported image.
+Include a title identifying the image as a Casual Mode route plan.
+Allow the officer to choose the destination file.
+Generate the image from the current route plan.
+Reflect manual route modifications in the exported image.
+Do not require internet access or external image-generation services.
+The export should produce a standalone image that can be sent through Discord or other communication platforms.
+
+8. Event Mode
+8.1 Purpose
+Event Mode is a quick live-event assignment tool intended to be ready within one or two minutes.
+Teams are prepared before the mission as a saved fleet: each ship in the selected fleet represents one team.
+The operator selects that fleet, chooses a shared start or automatic per-team starts, then enters pickup and dropoff counts.
+Assignments recalculate automatically as those values change; there is no required round setup or Optimize action.
+8.2 Team configuration
+Each team is a saved fleet ship with a unique internal ID and a freeform ship name.
+Teams are configured in Fleet before the mission and are not added or edited during the live assignment flow.
+Every team uses exactly one ship.
+The operator may choose one shared starting station for every team, or let the planner choose each team's starting station automatically.
+The automatic start is the first assigned pickup location because no other team position is known.
+The station claim limit is enforced when the available teams have enough combined claim slots to cover all pickup locations.
+If the limit would leave pickup locations uncovered, it is relaxed so the planner can assign the available work.
+8.3 Station claiming
+Each team receives an initial allocation of stations.
+The configured station claim count represents the preferred maximum number of distinct pickup stations assigned to a team.
+The optimizer distributes station assignments across teams while considering:
+Available contracts.
+Travel distance.
+Team starting position.
+Pickup workload and dropoff destinations.
+A station must not be assigned to multiple teams simultaneously unless the officer explicitly enables shared station access.
+The default should be exclusive station claiming.
+Cargo composition must not influence initial station selection or assignments because it is unknown before arrival.
+8.4 Live assignment operation
+The operator edits pickup and dropoff counts in the shared in-map station controls.
+The planner automatically recomputes routes and assignments when counts or start settings change.
+Each team route is displayed with its own distinct color on the shared map.
+During the event, the operator can update team task progress with one click and undo it with one click.
+A team can be in one of these states:
+Waiting.
+Assigned.
+Working.
+Completed.
+Available for reassignment.
+8.5 Dynamic reassignment
+When a team finishes all its currently assigned work, it becomes available for reassignment.
+The optimizer should search for unclaimed stations containing available contracts.
+If suitable work exists, the team should receive a new assignment.
+When pickup or dropoff counts change, the planner automatically recalculates the complete assignment from the current inputs.
+It spreads stations across available teams first, then uses stored travel distances to order each team's remaining work.
+If no pickup work remains for a team, that team is shown as idle.
+8.6 Event progress management
+Progress management must be exceptionally quick.
+The officer should be able to mark a team's assigned station or task as completed with one click.
+Undoing that action must also require only one click.
+The interface should make the completion and undo actions immediately accessible.
+For example:
+TEAM ALPHA
+
+[✓] Patch City — 4 contracts
+[ ] Gaslight — 3 contracts
+
+TEAM BRAVO
+
+[✓] Endgame — 5 contracts
+[ ] Orbituary — 2 contracts
+
+The completed item should have a clear visual indication.
+Its completion control should remain available as an immediate undo action.
+The application must not require:
+Opening a separate dialog.
+Confirming ordinary completion.
+Navigating to a dedicated progress screen.
+Re-entering the assignment.
+Performing multiple actions to undo completion.
+Completion and undo should be reversible and immediate.
+The application must support marking or undoing each assigned pickup task, viewing each team's remaining work, and identifying unassigned work and idle teams.
+Assignments are recalculated automatically when the operator changes the pickup/dropoff counts or start settings.
+Progress interaction philosophy
+The completion state is an operational convenience, not proof that the in-game work was completed.
+The officer must be able to correct mistakes immediately.
+The application must not introduce unnecessary confirmation dialogs or strict completion requirements.
+8.7 Event routing objectives
+Priority order:
+Respect team assignments.
+Respect station claim limits.
+Minimize unnecessary travel.
+Distribute work across available teams before assigning extra stations to a team.
+Respect the configured station claim limit when the team count can cover all work; relax it when needed to assign every pickup location.
+Unknown cargo contents must not be used as a predictive routing input.
+8.8 Event Mode image export
+Event Mode must provide a dedicated action to generate a shareable team assignment image.
+This image is intended to be distributed to event participants so that every team can quickly see what it has been assigned to do.
+The image must provide a clear overview of all teams and their current tasks.
+It must include:
+Event name, where provided.
+Every configured team's name.
+Each team's assigned stations.
+The order in which the team should visit its assigned stations.
+The number of contracts assigned at each station.
+Team starting location.
+A visually distinct color or identifier for each team.
+Completion status of tasks, where useful.
+Where useful, the image may also include a small Pyro map showing the team's assigned route.
+The information must be organized so that participants can quickly find their own team and understand their assignments.
+Layout requirements
+The exported image should use a clear team-oriented layout.
+For example:
+PYRO REDWIND EVENT — ROUND 1
+
+TEAM ALPHA
+Starting location: Checkmate Station
+1. Patch City — 4 contracts
+2. Gaslight — 3 contracts
+
+TEAM BRAVO
+Starting location: Rat's Nest
+1. Endgame — 5 contracts
+2. Orbituary — 2 contracts
+
+TEAM CHARLIE
+Starting location: Gaslight
+1. Dudley & Daughters — 3 contracts
+2. Checkmate Station — 2 contracts
+
+The example is illustrative.
+The actual exported image must use the current event assignments, not hardcoded example data.
+Dynamic assignment updates
+If the event assignments change through reassignment or manual editing, a newly generated image must reflect the current assignments.
+The application does not need to automatically send updated images to participants.
+The officer decides when to export and distribute a new assignment image.
+Export requirements
+Export to PNG.
+Use a dedicated image renderer.
+Support high-resolution output.
+Automatically size the image according to the number of teams and amount of assignment information.
+Keep text readable on mobile screens.
+Use consistent team colors.
+Include all teams in the generated image.
+Avoid clipping or hiding assignments when many teams exist.
+Allow the officer to choose the destination file.
+Do not require internet access or external image-generation services.
+The image should be suitable for posting directly in a Discord channel or sending to participants.
+
+9. Routing Engine
+9.1 General architecture
+The routing engine must be independent of the UI.
+It should accept input models and produce route plans.
+It must not directly access Qt widgets or modify visual components.
+Suggested conceptual interface:
+class RoutingEngine
+{
+public:
+    RoutePlan CalculateCasualRoutes(
+        const CasualRoutingRequest& request);
+
+    EventRoutePlan CalculateEventRoutes(
+        const EventRoutingRequest& request);
+
+    EventRoutePlan ReassignAvailableTeam(
+        const EventRoutePlan& currentPlan,
+        const TeamId& teamId);
+};
+
+The exact interface may be adjusted during implementation.
+9.2 Optimization approach
+The application does not need an exact mathematical optimum if obtaining it would make the application excessively slow.
+A good, repeatable approximation is preferable to an expensive algorithm that prevents interactive use.
+Implement optimization progressively.
+Initial algorithm
+Use a combination of:
+Nearest-neighbor selection.
+Workload distribution.
+Route construction.
+2-opt route improvement.
+Multi-vehicle assignment optimization.
+Route improvement
+2-opt should be used to improve station visitation order.
+It should evaluate whether reversing portions of a route reduces its total distance.
+Multi-ship optimization
+The optimizer must evaluate fleet-wide distribution rather than optimizing each ship independently.
+A route that is individually efficient may produce a poor overall fleet assignment.
+The optimizer should therefore consider the combined distance of all vessels.
+9.3 Routing information restrictions
+The optimizer must only use information that is actually available before visiting a station.
+Valid routing information includes:
+Contract counts.
+Station locations.
+Station-to-station distances.
+Ship and fleet configuration.
+Starting positions.
+Team assignments.
+Station claim restrictions.
+Manual operational restrictions.
+Unknown cargo contents are not valid predictive routing information.
+Do not introduce assumed average SCU per contract, guessed container quantities or speculative station cargo profiles into the routing engine.
+The presence of physical ship capacity must not be used to invent a cargo demand estimate.
+Actual discovered cargo information may be used for operational load tracking after arrival, but must not be treated as information available during initial route planning.
+9.4 Optimization determinism
+Given identical inputs and identical optimization settings, the application should produce reproducible results.
+Use deterministic tie-breaking rules.
+Do not rely on uncontrolled randomness.
+9.5 Optimization feedback
+The user should receive useful information about the generated plan:
+Total fleet distance.
+Individual ship distances.
+Total available contracts.
+Assigned contracts.
+Unassigned contracts.
+Active ships.
+Idle ships.
+Operational warnings.
+Missing distance information, where applicable.
+The application should present this information concisely without overwhelming the user.
+
+10. Pyro Map Renderer
+10.1 Purpose
+The Pyro map is the central visual component of the application.
+All generated routes must be displayed on the map.
+The map must be a 2D representation of the Pyro system.
+10.2 Rendering requirements
+The map must display:
+Background map.
+Station markers.
+Station names.
+Station contract counts.
+Ship starting locations.
+Route connections.
+Directional route indicators.
+Route distance labels.
+Team assignments in Event Mode.
+10.3 Map interaction
+The map must support:
+Mouse-wheel zoom.
+Mouse-drag panning.
+Station selection.
+Station hover information.
+Route selection.
+Fit-to-map functionality.
+Reset zoom functionality.
+10.4 Route visualization
+Each vessel should have its own distinct route color.
+In Event Mode, routes should also be visually grouped by team.
+When a ship or team is selected, its route should be highlighted.
+Other routes should remain visible but may be visually subdued.
+Route arrows must indicate travel direction.
+Distance labels should display Gm.
+10.5 Station information
+Selecting a station should show:
+Station name.
+Available contracts.
+Assigned contracts.
+Remaining contracts.
+Assigned vessel or team.
+Relevant route information.
+Actual cargo information, if entered after arrival.
+10.6 Map data separation
+The map renderer must not contain station definitions or routing calculations.
+It receives visual and route data from the application.
+The renderer must never calculate actual travel distances from screen coordinates.
+10.7 Reusable rendering
+The map rendering logic must be reusable by the interactive map and the image export subsystem.
+The interactive map and exported images should use the same underlying station positions, route information, colors and labels.
+Image export must not depend on the current zoom level, viewport position or screen resolution of the application window.
+The export renderer should calculate its own appropriate layout.
+
+11. User Interface
+11.1 Main window
+The application should use a map-centric layout.
+The map should occupy the majority of the available window.
+Suggested layout:
++------------------------------------------------------------+
+| PYRO LOGISTICS                     Fleet: Main Fleet        |
++------------------------------------------------------------+
+| Casual | Event | Fleet | Contracts | Settings              |
++----------------------+-------------------------------------+
+|                      |                                     |
+| CONTRACTS            |                                     |
+|                      |                                     |
+| Checkmate       8    |                                     |
+| Patch City      4    |            PYRO MAP                  |
+| Gaslight        6    |                                     |
+| Rat's Nest      2    |                                     |
+|                      |                                     |
+|----------------------|                                     |
+|                      |                                     |
+| FLEET                |                                     |
+|                      |                                     |
+| Alpha        6       |                                     |
+| Bravo        8       |                                     |
+| Charlie      4       |                                     |
+|                      |                                     |
++----------------------+-------------------------------------+
+| Fleet Distance: -- Gm | Unassigned: 0 | Status: Ready       |
++------------------------------------------------------------+
+
+This is a conceptual layout.
+11.2 Navigation
+Provide three primary application sections:
+Casual Mode.
+Event Mode.
+Fleet Management.
+Contract management should be accessible from both operating modes.
+Settings should contain application preferences, not gameplay data.
+11.3 Contract panel
+The contract panel should display:
+Station name.
+Available pickup and dropoff contract counts.
+The officer should be able to modify contract counts directly.
+The interface must not display speculative cargo quantities as known station information.
+11.4 Fleet panel
+Each ship should display:
+Ship name.
+Number of 32 SCU containers.
+Total SCU capacity.
+Actual cargo load, if known.
+11.5 Route overview
+Each ship should have a collapsible entry containing:
+Ship name.
+Team name, if applicable.
+Starting station.
+Ordered route.
+Assigned contracts.
+Total route distance.
+Relevant operational warnings.
+Selecting a ship should highlight its route on the map.
+11.6 Export controls
+Both operating modes must expose an obvious image export action.
+Casual Mode:
+Generate route map image.
+Preview generated image.
+Export PNG.
+Event Mode:
+Generate team assignment image.
+Preview generated image.
+Export PNG.
+The officer should be able to inspect the generated image before saving it.
+Exporting must not change the underlying route plan or event assignments.
+11.7 Interaction philosophy
+The application should be quick to operate during active hauling sessions.
+Common operations should be available directly in the relevant panels.
+Avoid unnecessary dialogs, confirmation prompts and multi-step workflows.
+In particular:
+Completing an assignment should take one click.
+Undoing completion should take one click.
+Editing a contract count should be straightforward.
+Reassigning work should require minimal interaction.
+Exporting a plan should be accessible without navigating through several screens.
+The application should favor immediate feedback and reversible actions.
+11.8 Visual design
+The interface should use a dark, space-oriented aesthetic.
+Avoid excessive visual effects.
+Prioritize:
+Clear typography.
+Strong contrast.
+Consistent route colors.
+Compact information panels.
+Readable station labels.
+Clear operational status indicators.
+The interface must be usable at common desktop resolutions.
+
+12. Manual Route Overrides
+The generated routes are recommendations.
+The officer must retain the ability to manually adjust assignments.
+The application should support:
+Moving a contract assignment between ships.
+Changing a ship's starting station.
+Changing station visitation order.
+Removing a station from a route.
+Reassigning a station to another team.
+All manual modifications should receive basic validation.
+When an override changes a route, the application should recalculate affected distances.
+Manual modifications should remain in memory only.
+The officer must be able to regenerate the automatic plan when desired.
+Generated images must always reflect the current plan, including manual modifications.
+Manual overrides should not require unnecessary confirmation workflows.
+
+13. Image Export System
+13.1 Purpose
+The image export system generates standalone visual representations of the application's plans.
+It is intended to make distributing logistics information to other players simple.
+It must not require recipients to install Pyro Logistics Planner.
+It must not require networking, external image-generation services or cloud storage.
+13.2 Export formats
+PNG is the required initial export format.
+The architecture should allow additional formats in the future, but these are not required for the initial release.
+13.3 Rendering requirements
+Use Qt's image and painting capabilities where appropriate.
+Render images independently of the application window.
+Support configurable or automatically selected output dimensions.
+Preserve readable text and route labels.
+Avoid clipping content.
+Use consistent typography and colors.
+Include an appropriate title.
+Use the current application data.
+Support preview before saving.
+Allow the officer to choose the output path.
+The export system must not rely on screenshots of UI widgets.
+13.4 Event export
+The Event Mode export must contain the assignments of every team.
+It should prioritize task readability and clear team separation.
+13.5 Casual export
+The Casual Mode export must contain the complete relevant Pyro map and generated fleet routes.
+It should prioritize geographical clarity and route readability.
+13.6 Export independence
+Image generation must be possible even when the interactive map is zoomed, panned or partially obscured by UI panels.
+The generated image must represent the complete intended plan rather than the visible portion of the screen.
+
+14. Error Handling and Validation
+The application must handle invalid input without crashing.
+Examples:
+Condition
+Expected behaviour
+Negative contract count
+Reject input
+Zero-capacity ship
+Reject or disable ship
+Empty fleet
+Explain that planning is unavailable
+Missing distance
+Report incomplete route
+Invalid profile JSON
+Display useful error
+Duplicate station claim
+Warn or reject conflicting assignment
+No available missions
+Show idle fleet
+Invalid team configuration
+Explain configuration problem
+Empty route plan
+Allow an appropriate empty-state image or explain that no route can be exported
+Image export failure
+Display a useful error
+Invalid output path
+Allow the officer to select another destination
+The application must distinguish between actual errors and ordinary operational deviations.
+Not every deviation from an automatically generated plan should be treated as an error.
+The application should favor useful warnings over restrictive validation where practical.
+The routing engine must return structured errors or warnings.
+It must not silently produce invalid distance calculations.
+
+15. Persistence Requirements
+The application has deliberately minimal persistence requirements.
+Only fleet profiles are saved.
+Data
+Persistent?
+Station definitions
+No, hardcoded
+Station map coordinates
+No, hardcoded
+Station distances
+No, hardcoded
+Contract availability
+No
+Generated routes
+No
+Event progress
+No
+Team assignments
+No
+Generated images
+Only when explicitly exported by the officer
+Fleet profiles
+Yes
+Application preferences
+Optional, minimal
+Do not introduce a database.
+Do not build a generic persistence framework.
+Use a small dedicated fleet profile serializer.
+
+16. Performance Requirements
+The application should remain responsive during optimization and image generation.
+Requirements:
+UI must not freeze during longer calculations.
+Routing calculations should be separated from UI rendering.
+The map should render smoothly during zooming and panning.
+Route changes should update the visualization efficiently.
+Fleet optimization should complete within a reasonable time for a normal-sized fleet.
+Image export should complete within a reasonable time.
+Large event assignment images must not cause excessive memory consumption.
+If optimization or image generation is computationally expensive, run it on a worker thread.
+The routing engine and export renderer must not modify UI state from a worker thread.
+
+17. Testing Requirements
+The routing engine and image export system must have automated tests.
+17.1 Distance tests
+Distance lookup between two stations.
+Symmetric distance lookup.
+Zero distance to self.
+Missing distance handling.
+Invalid station handling.
+17.2 Casual routing tests
+One ship, one station.
+One ship, multiple stations.
+Multiple ships, multiple stations.
+Automatic starting station selection.
+Manual starting station.
+Unassigned contracts.
+Route distance calculation.
+Route improvement.
+No unnecessary duplicate visits.
+Unknown cargo information does not affect route selection.
+17.3 Event routing tests
+One team with one ship.
+Multiple teams.
+Multiple ships per team.
+Station claim limits.
+Exclusive station claiming.
+Team completion.
+Team completion undo.
+Dynamic reassignment.
+No available work.
+Reassignment without duplicate claims.
+Manual reassignment.
+Automatic reassignment.
+Unknown cargo information does not affect station assignment.
+17.4 Interaction tests
+Freeform fleet profile names.
+Freeform ship names.
+Freeform team names.
+Unicode names.
+Names containing spaces and punctuation.
+Duplicate display names with distinct internal IDs.
+One-click task completion.
+One-click task completion undo.
+Immediate visual feedback after completion changes.
+Completion changes correctly reflected in exports.
+17.5 Image export tests
+Generate Casual Mode map image.
+Generate Event Mode team assignment image.
+Verify that all assigned ships appear in Casual Mode exports.
+Verify that all teams appear in Event Mode exports.
+Verify that all assigned stations appear in the relevant export.
+Verify that route distances are included where applicable.
+Verify that manual route changes are reflected.
+Verify that event reassignment changes are reflected.
+Verify that images can be rendered independently of the interactive map viewport.
+Verify that PNG files can be written successfully.
+Verify that large team counts do not clip assignment information.
+17.6 Persistence tests
+Save fleet profile.
+Load fleet profile.
+Save multiple profiles.
+Invalid JSON.
+Missing fields.
+Unsupported profile version.
+Empty fleet profile.
+Freeform names survive serialization and deserialization.
+
+18. Development Roadmap / Codex TODO
+Codex must implement this project incrementally.
+Each phase must produce a compilable and testable application.
+Do not implement every feature in one step.
+Do not skip tests for core routing functionality.
+Phase 1 — Project foundation
+[ ] Create CMake project.
+[ ] Configure C++20.
+[ ] Integrate Qt 6.
+[ ] Configure Windows build.
+[ ] Configure Linux build.
+[ ] Create main application window.
+[ ] Establish source directory structure.
+[ ] Configure automated testing.
+[ ] Verify clean builds on both platforms.
+Completion criteria: A working desktop application launches on Windows and Linux.
+Phase 2 — Core domain models
+[ ] Implement Station model.
+[ ] Implement Ship model.
+[ ] Implement Fleet model.
+[ ] Implement Contract model.
+[ ] Implement ContractSet model.
+[ ] Implement Team model.
+[ ] Implement Route model.
+[ ] Implement RoutePlan model.
+[ ] Implement basic validation.
+[ ] Add unit tests for models.
+Completion criteria: All core domain models exist independently of the UI.
+Phase 3 — Pyro world data
+[ ] Define all initial Pyro stations.
+[ ] Define unique station IDs.
+[ ] Define station map positions.
+[ ] Implement static distance matrix.
+[ ] Add known distance values.
+[ ] Support unavailable distances.
+[ ] Implement distance lookup.
+[ ] Implement route distance calculation.
+[ ] Add distance unit formatting in Gm.
+[ ] Add distance tests.
+Completion criteria: The application can query and calculate distances between defined stations without relying on map coordinates.
+Phase 4 — Fleet profile persistence
+[ ] Implement fleet profile JSON serialization.
+[ ] Implement profile deserialization.
+[ ] Implement profile versioning.
+[ ] Implement profile validation.
+[ ] Implement profile directory management.
+[ ] Implement save operation.
+[ ] Implement load operation.
+[ ] Implement delete operation.
+[ ] Implement profile listing.
+[ ] Support freeform names.
+[ ] Add persistence tests.
+Completion criteria: Fleet profiles can be saved, loaded and managed across application restarts.
+Phase 5 — Fleet management UI
+[ ] Implement fleet profile selector.
+[ ] Implement fleet editor.
+[ ] Add ship creation.
+[ ] Add ship deletion.
+[ ] Add ship renaming.
+[ ] Add container capacity editing.
+[ ] Display derived SCU capacity.
+[ ] Add ship reordering.
+[ ] Add save/load functionality.
+[ ] Display total fleet capacity.
+Completion criteria: The officer can manage an entire fleet through the UI.
+Phase 6 — Pyro map
+[ ] Implement PyroMapWidget.
+[ ] Render the map background.
+[ ] Render station markers.
+[ ] Render station names.
+[ ] Implement zoom.
+[ ] Implement panning.
+[ ] Implement station selection.
+[ ] Implement hover information.
+[ ] Implement fit-to-map.
+[ ] Implement route rendering.
+[ ] Implement directional arrows.
+[ ] Implement route colors.
+[ ] Implement distance labels.
+Completion criteria: The application can render an interactive Pyro map and display externally supplied routes.
+Phase 7 — Contract management UI
+[ ] Display all stations.
+[ ] Add contract count selectors.
+[ ] Add direct numerical input.
+[ ] Add increment/decrement controls.
+[ ] Add reset functionality.
+[ ] Display total available contracts.
+[ ] Connect station selection to the map.
+Completion criteria: The officer can configure contract availability entirely through the application.
+Phase 8 — Initial routing engine
+[ ] Implement route construction.
+[ ] Implement nearest-neighbor selection.
+[ ] Implement route distance calculation.
+[ ] Implement route validation.
+[ ] Implement 2-opt improvement.
+[ ] Add deterministic tie-breaking.
+[ ] Add routing tests.
+Completion criteria: A single ship can receive a valid route based on contract availability and travel distances.
+Phase 9 — Casual multi-ship optimization
+[ ] Implement multi-ship assignment.
+[ ] Distribute contracts between ships.
+[ ] Optimize combined fleet distance.
+[ ] Implement automatic starting station selection.
+[ ] Implement manual starting station restrictions.
+[ ] Identify unused ships.
+[ ] Identify unassigned contracts.
+[ ] Calculate fleet statistics.
+[ ] Add multi-ship routing tests.
+Completion criteria: Casual Mode can generate a fleet-wide hauling plan.
+Phase 10 — Casual Mode UI
+[ ] Implement Casual Mode navigation.
+[ ] Add fleet selection.
+[ ] Add contract configuration panel.
+[ ] Add optimization controls.
+[ ] Add route overview.
+[ ] Display individual ship routes.
+[ ] Display combined fleet distance.
+[ ] Display unassigned contracts.
+[ ] Highlight selected ship routes on the map.
+Completion criteria: Casual Mode is fully usable without manually editing configuration files.
+Phase 11 — Casual Mode image export
+[ ] Implement reusable map rendering for image output.
+[ ] Implement CasualMapRenderer.
+[ ] Render all relevant stations.
+[ ] Render all ship routes.
+[ ] Render ship names and route colors.
+[ ] Render route distances.
+[ ] Add an appropriate title and legend.
+[ ] Implement automatic map fitting.
+[ ] Implement high-resolution PNG export.
+[ ] Implement image preview.
+[ ] Implement output file selection.
+[ ] Add image export tests.
+Completion criteria: The officer can generate and save a readable standalone Pyro route map image for sharing.
+Phase 12 — Event data models
+[ ] Implement event configuration.
+[ ] Implement team configuration.
+[ ] Implement team-to-ship assignments.
+[ ] Implement station claim limits.
+[ ] Implement team progress states.
+[ ] Implement reversible task completion.
+[ ] Implement round state.
+[ ] Implement station claim ownership.
+[ ] Implement event validation.
+[ ] Add event model tests.
+Completion criteria: Event configuration can be represented and validated independently of the UI.
+Phase 13 — Event optimizer
+[x] Assign one ship from the selected saved fleet to each event team.
+[x] Choose one shared start or automatic per-team starts.
+[x] Respect station claim limits when team capacity can cover all work.
+[x] Relax claim limits when needed to assign all pickup locations.
+[x] Distribute locations across teams and order routes using stored distances.
+[x] Include eligible shared dropoff locations in route cost and displayed routes.
+[x] Track team task completion and identify unassigned work and idle teams.
+[ ] Add event routing tests.
+Completion criteria: Event Mode automatically assigns pickup and dropoff work across the selected teams.
+Phase 14 — Event Mode UI
+[x] Implement the Event Mode quick workflow using saved fleet teams.
+[x] Add shared or automatic start selection and a conditional station claim limit.
+[x] Recalculate routes automatically when pickup and dropoff counts change.
+[x] Display team routes with distinct colors on the shared map.
+[x] Display team progress, unassigned work, and idle teams.
+[x] Add one-click task completion and undo.
+Completion criteria: An officer can generate and follow a complete event plan within one or two minutes.
+Phase 15 — Event Mode image export
+[x] Implement EventAssignmentRenderer with an isolated highlighted map panel for every team.
+[x] Render all configured teams, each team's assigned stations, and station visitation order.
+[x] Render assigned contract counts, team starting locations, and distinct team colors.
+[x] Size the image for the team count and assignment length.
+[x] Add an export preview, PNG file selection, and clipboard image copy.
+[ ] Add image export tests.
+Completion criteria: The officer can generate and save a complete, readable team assignment image for distribution to event participants.
+Phase 16 — Manual overrides
+[ ] Allow manual ship route editing.
+[ ] Allow contract reassignment.
+[ ] Allow starting station changes.
+[ ] Validate manual modifications.
+[ ] Recalculate affected distances.
+[ ] Preserve unaffected assignments.
+[ ] Add reset-to-optimized-plan functionality.
+[ ] Ensure exported images reflect current modifications.
+Completion criteria: The officer can adjust generated routes and export the updated plan.
+Phase 17 — Final polish
+[ ] Implement consistent dark theme.
+[ ] Improve layout responsiveness.
+[ ] Add useful error messages.
+[ ] Add optimization progress feedback.
+[ ] Add empty-state interfaces.
+[ ] Add keyboard shortcuts where appropriate.
+[ ] Verify common actions require minimal interaction.
+[ ] Test Windows release build.
+[ ] Test Linux release build.
+[ ] Verify offline functionality.
+[ ] Verify fleet profile portability where appropriate.
+[ ] Perform end-to-end testing.
+Completion criteria: The application is ready for practical Redwind hauling operations.
+
+19. Instructions for Codex
+These instructions apply throughout the entire project.
+General development rules
+Implement the application incrementally, following the development roadmap.
+Never implement the entire application in a single large change.
+Maintain a compilable project after every phase.
+Write tests for routing functionality before integrating it into the UI.
+Keep the routing engine independent of Qt presentation classes.
+Avoid unnecessary abstractions and frameworks.
+Do not introduce a database.
+Do not introduce networking or external API dependencies.
+Keep all Pyro station definitions and distances hardcoded.
+Never invent missing station distances.
+Never calculate actual travel distances from map coordinates.
+Use clear, descriptive names.
+Prefer simple and maintainable C++.
+Avoid premature optimization.
+Do not silently ignore invalid configurations.
+Usability rules
+Treat the application as a quick operational aid, not an authoritative source of truth.
+Favor convenience and immediate interaction over strict workflows.
+Make ordinary task completion a one-click action.
+Make task completion undo a one-click action.
+Avoid unnecessary confirmation dialogs.
+Allow freeform names for all user-defined fleets, ships, teams and events.
+Do not require unique display names.
+Keep internal identifiers separate from display names.
+Allow reasonable manual deviations from generated plans.
+Use warnings rather than restrictive validation wherever practical.
+Cargo-specific rules
+A contract is one unit of work, not one 32 SCU container.
+Ship capacity is configured in 32 SCU container slots.
+Total ship capacity is calculated by multiplying container count by 32.
+For ship-fill planning only, use the user-configurable estimated boxes per pickup contract (default 3) and maximum box size (default 32 SCU). The maximum actual cargo quantity is undefined.
+Keep calculated box estimates hidden from route views and exported images. Actual container composition and quantities remain unknown until arrival.
+Actual discovered cargo may be tracked after arrival.
+Physical ship capacity and actual recorded cargo must remain separate concepts.
+Image export rules
+Both Casual Mode and Event Mode must support image export.
+Casual Mode exports a complete Pyro starmap with all relevant fleet routes.
+Event Mode exports a complete team assignment overview containing every team's tasks.
+Images must be generated from application data, not screenshots of UI widgets.
+Exported images must reflect the current plan, including manual modifications and event reassignment.
+Images must remain readable when shared outside the application.
+PNG is the required initial export format.
+Image generation must work offline.
+Do not introduce an external image-generation API or networking dependency.
+Keep image rendering separate from routing and domain logic.
+Implementation workflow
+At the beginning of each phase:
+Inspect the existing project.
+Review the relevant requirements.
+Identify dependencies.
+Implement the phase.
+Compile the application.
+Run relevant automated tests.
+Fix regressions before proceeding.
+Update the project TODO.
+Do not begin the next major phase until the current phase meets its completion criteria.
+Architectural decisions
+The application should remain relatively small and self-contained.
+Do not build a generic game engine, logistics platform or database abstraction layer.
+Use Qt where it provides clear value.
+Keep domain logic in standard C++ wherever possible.
+The map renderer should be a presentation component, not a source of gameplay information.
+The optimizer should be deterministic and independently testable.
+The image export system should reuse rendering logic and application data without depending on the interactive UI viewport.
+
+20. Definition of Done
+The application is considered complete when an officer can:
+Launch the application on Windows or Linux.
+Create and save a fleet profile.
+Load that fleet profile in a later session.
+Use freeform names for fleets, ships, teams and events.
+Enter current Redwind contract availability.
+View all relevant stations on a 2D Pyro map.
+Generate optimized routes for multiple ships in Casual Mode.
+See the starting station and route of every vessel.
+See individual and combined travel distances in Gm.
+Configure teams and station claim limits in Event Mode.
+Generate coordinated assignments for an entire fleet.
+Mark assignments as completed with one click.
+Undo completed assignments with one click.
+Automatically or manually reassign available teams to unclaimed work.
+View all active assignments and routes on the Pyro map.
+Manually adjust assignments without unnecessary restrictions.
+Generate and export a shareable Casual Mode starmap image.
+Generate and export a shareable Event Mode image containing every team's tasks.
+Operate the application entirely offline.
+Final architectural principle: Pyro Logistics Planner should be a lightweight, self-contained C++ desktop application that makes casual hauling and organized events easier to coordinate. It is a convenience tool, not an authoritative logistics platform. Its recommendations should be useful, its interactions should be quick, and its state should always be easy to correct when reality differs from the plan.

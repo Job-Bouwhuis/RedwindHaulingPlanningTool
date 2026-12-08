@@ -1,0 +1,527 @@
+#include "UI/Panels/FleetPanel.h"
+
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QVBoxLayout>
+#include <QUuid>
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <utility>
+
+namespace {
+
+QString fromUtf8(const std::string &value)
+{
+    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+}
+
+std::string toUtf8(const QString &value)
+{
+    return value.toUtf8().toStdString();
+}
+
+pyro::core::EntityId newEntityId()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+}
+
+} // namespace
+
+FleetPanel::FleetPanel(QWidget *parent)
+    : QWidget(parent)
+{
+    auto *root = new QVBoxLayout(this);
+
+    auto *profileRow = new QHBoxLayout;
+    profileRow->addWidget(new QLabel(tr("Fleet profile"), this));
+    profileSelector_ = new QComboBox(this);
+    profileSelector_->setMinimumWidth(240);
+    profileRow->addWidget(profileSelector_, 1);
+
+    auto *newButton = new QPushButton(tr("New Fleet"), this);
+    auto *duplicateButton = new QPushButton(tr("Duplicate"), this);
+    auto *saveButton = new QPushButton(tr("Save"), this);
+    deleteProfileButton_ = new QPushButton(tr("Delete"), this);
+    profileRow->addWidget(newButton);
+    profileRow->addWidget(duplicateButton);
+    profileRow->addWidget(saveButton);
+    profileRow->addWidget(deleteProfileButton_);
+    root->addLayout(profileRow);
+
+    auto *form = new QFormLayout;
+    fleetName_ = new QLineEdit(this);
+    fleetName_->setPlaceholderText(tr("Unnamed fleet"));
+    form->addRow(tr("Fleet name"), fleetName_);
+    root->addLayout(form);
+
+    shipsTable_ = new QTableWidget(this);
+    shipsTable_->setColumnCount(3);
+    shipsTable_->setHorizontalHeaderLabels({tr("Ship name"), tr("Container slots"), tr("Capacity (SCU)")});
+    shipsTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    shipsTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    shipsTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    shipsTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    shipsTable_->setSelectionMode(QAbstractItemView::SingleSelection);
+    shipsTable_->verticalHeader()->setVisible(false);
+    root->addWidget(shipsTable_, 1);
+
+    auto *shipActions = new QHBoxLayout;
+    auto *addShipButton = new QPushButton(tr("Add Ship"), this);
+    auto *quickAddButton = new QPushButton(tr("Ship Preview / Quick Add…"), this);
+    auto *removeShipButton = new QPushButton(tr("Remove Ship"), this);
+    auto *moveUpButton = new QPushButton(tr("Move Up"), this);
+    auto *moveDownButton = new QPushButton(tr("Move Down"), this);
+    capacitySummary_ = new QLabel(this);
+    capacitySummary_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    shipActions->addWidget(addShipButton);
+    shipActions->addWidget(quickAddButton);
+    shipActions->addWidget(removeShipButton);
+    shipActions->addWidget(moveUpButton);
+    shipActions->addWidget(moveDownButton);
+    shipActions->addStretch(1);
+    shipActions->addWidget(capacitySummary_);
+    root->addLayout(shipActions);
+
+    shipPreviewLabel_ = new QLabel(tr("Select a ship to preview its fleet entry."), this);
+    root->addWidget(shipPreviewLabel_);
+
+    statusLabel_ = new QLabel(this);
+    statusLabel_->setWordWrap(true);
+    root->addWidget(statusLabel_);
+
+    connect(profileSelector_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index < 0) {
+            return;
+        }
+        const auto requestedId = toUtf8(profileSelector_->itemData(index).toString());
+        if (requestedId == activeFleet_.id) {
+            return;
+        }
+        if (!confirmDiscardChanges(tr("switch profiles"))) {
+            const QSignalBlocker blocker(profileSelector_);
+            for (int current = 0; current < profileSelector_->count(); ++current) {
+                if (toUtf8(profileSelector_->itemData(current).toString()) == activeFleet_.id) {
+                    profileSelector_->setCurrentIndex(current);
+                    break;
+                }
+            }
+            return;
+        }
+        loadProfile(requestedId);
+    });
+    connect(fleetName_, &QLineEdit::textEdited, this, [this](const QString &name) {
+        activeFleet_.name = toUtf8(name);
+        setDirty(true);
+        refreshProfiles();
+    });
+    connect(shipsTable_, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
+        if (item->column() == 0) {
+            updateShipName(item->row(), item->text());
+        }
+    });
+    connect(shipsTable_, &QTableWidget::currentCellChanged, this,
+            [this](int, int, int, int) { updateShipPreview(); });
+    connect(newButton, &QPushButton::clicked, this, [this] { createFleet(); });
+    connect(duplicateButton, &QPushButton::clicked, this, [this] { duplicateFleet(); });
+    connect(saveButton, &QPushButton::clicked, this, [this] { saveCurrentProfile(); });
+    connect(deleteProfileButton_, &QPushButton::clicked, this, [this] { deleteCurrentProfile(); });
+    connect(addShipButton, &QPushButton::clicked, this, [this] { addShip(); });
+    connect(quickAddButton, &QPushButton::clicked,
+            this, [this] { showQuickAddDialog(); });
+    connect(removeShipButton, &QPushButton::clicked, this, [this] { removeSelectedShip(); });
+    connect(moveUpButton, &QPushButton::clicked, this, [this] { moveSelectedShip(-1); });
+    connect(moveDownButton, &QPushButton::clicked, this, [this] { moveSelectedShip(1); });
+
+    activeFleet_ = {newEntityId(), {}, {}};
+    refreshProfiles();
+    fleetName_->clear();
+    renderShips();
+    updateCapacitySummary();
+    showStatus(tr("Create a fleet or load a saved profile."));
+}
+
+void FleetPanel::refreshProfiles()
+{
+    const QSignalBlocker blocker(profileSelector_);
+    profileSelector_->clear();
+    const QString currentName = activeFleet_.name.empty()
+        ? tr("Unnamed fleet") : fromUtf8(activeFleet_.name);
+    const QString currentLabel = dirty_
+        ? tr("%1 — unsaved").arg(currentName) : tr("%1 — current").arg(currentName);
+    profileSelector_->addItem(currentLabel, fromUtf8(activeFleet_.id));
+
+    std::vector<std::string> warnings;
+    const auto profiles = profileStore_.list(&warnings);
+    for (const auto &profile : profiles) {
+        if (profile.id == activeFleet_.id) {
+            continue;
+        }
+        const QString label = tr("%1 (%2)").arg(
+            profile.name.empty() ? tr("Unnamed fleet") : fromUtf8(profile.name),
+            fromUtf8(profile.id.substr(0, std::min<std::size_t>(8, profile.id.size()))));
+        profileSelector_->addItem(label, fromUtf8(profile.id));
+    }
+    profileSelector_->setCurrentIndex(0);
+    deleteProfileButton_->setEnabled(activeFleetIsSaved_);
+    if (!warnings.empty()) {
+        showStatus(tr("Some saved profiles could not be loaded: %1").arg(fromUtf8(warnings.front())), true);
+    }
+}
+
+void FleetPanel::loadProfile(const pyro::core::EntityId &profileId)
+{
+    std::string error;
+    const auto profile = profileStore_.load(profileId, &error);
+    if (!profile) {
+        showStatus(fromUtf8(error), true);
+        refreshProfiles();
+        return;
+    }
+    activeFleet_ = *profile;
+    activeFleetIsSaved_ = true;
+    setDirty(false);
+    fleetName_->setText(fromUtf8(activeFleet_.name));
+    renderShips();
+    refreshProfiles();
+    updateCapacitySummary();
+    showStatus(tr("Loaded fleet profile."));
+}
+
+void FleetPanel::renderShips(int selectedRow)
+{
+    const QSignalBlocker blocker(shipsTable_);
+    shipsTable_->clearContents();
+    shipsTable_->setRowCount(static_cast<int>(activeFleet_.ships.size()));
+
+    for (std::size_t index = 0; index < activeFleet_.ships.size(); ++index) {
+        const auto &ship = activeFleet_.ships[index];
+        const int row = static_cast<int>(index);
+        auto *name = new QTableWidgetItem(fromUtf8(ship.name));
+        name->setData(Qt::UserRole, fromUtf8(ship.id));
+        shipsTable_->setItem(row, 0, name);
+
+        auto *capacity = new QSpinBox(shipsTable_);
+        capacity->setRange(1, std::numeric_limits<int>::max());
+        capacity->setValue(std::max(1, ship.containerCapacity));
+        shipsTable_->setCellWidget(row, 1, capacity);
+        connect(capacity, &QSpinBox::valueChanged, this, [this, row](int value) {
+            updateShipCapacity(row, value);
+        });
+
+        auto *total = new QTableWidgetItem(QString::number(ship.totalCapacityScu()));
+        total->setFlags(total->flags() & ~Qt::ItemIsEditable);
+        shipsTable_->setItem(row, 2, total);
+    }
+
+    if (selectedRow >= 0 && selectedRow < shipsTable_->rowCount()) {
+        shipsTable_->selectRow(selectedRow);
+    }
+    updateShipPreview();
+}
+
+void FleetPanel::readShipsFromTable()
+{
+    const int rowCount = shipsTable_->rowCount();
+    if (static_cast<int>(activeFleet_.ships.size()) != rowCount) {
+        return;
+    }
+    for (int row = 0; row < rowCount; ++row) {
+        if (auto *name = shipsTable_->item(row, 0)) {
+            activeFleet_.ships[static_cast<std::size_t>(row)].name = toUtf8(name->text());
+        }
+        if (auto *capacity = qobject_cast<QSpinBox *>(shipsTable_->cellWidget(row, 1))) {
+            activeFleet_.ships[static_cast<std::size_t>(row)].containerCapacity = capacity->value();
+        }
+    }
+}
+
+void FleetPanel::updateCapacitySummary()
+{
+    readShipsFromTable();
+    std::int64_t totalCapacity = 0;
+    for (const auto &ship : activeFleet_.ships) {
+        totalCapacity += ship.totalCapacityScu();
+    }
+    capacitySummary_->setText(tr("Fleet capacity: %1 SCU").arg(totalCapacity));
+}
+
+void FleetPanel::setDirty(bool dirty)
+{
+    dirty_ = dirty;
+    refreshProfiles();
+}
+
+bool FleetPanel::confirmDiscardChanges(const QString &action)
+{
+    if (!dirty_) {
+        return true;
+    }
+    const auto choice = QMessageBox::question(
+        this, tr("Unsaved fleet changes"),
+        tr("Save changes before you %1?").arg(action),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+        QMessageBox::Save);
+    if (choice == QMessageBox::Save) {
+        return saveCurrentProfile();
+    }
+    return choice == QMessageBox::Discard;
+}
+
+bool FleetPanel::saveCurrentProfile()
+{
+    readShipsFromTable();
+    activeFleet_.name = toUtf8(fleetName_->text());
+    std::string error;
+    if (!profileStore_.save(activeFleet_, &error)) {
+        showStatus(fromUtf8(error), true);
+        return false;
+    }
+    activeFleetIsSaved_ = true;
+    setDirty(false);
+    refreshProfiles();
+    showStatus(tr("Saved fleet profile."));
+    return true;
+}
+
+void FleetPanel::createFleet()
+{
+    if (!confirmDiscardChanges(tr("create a new fleet"))) {
+        return;
+    }
+    activeFleet_ = {newEntityId(), {}, {}};
+    activeFleetIsSaved_ = false;
+    fleetName_->clear();
+    renderShips();
+    updateCapacitySummary();
+    setDirty(false);
+    showStatus(tr("New fleet ready. Add ships, then save the profile."));
+}
+
+void FleetPanel::duplicateFleet()
+{
+    if (!confirmDiscardChanges(tr("duplicate this fleet"))) {
+        return;
+    }
+    readShipsFromTable();
+    activeFleet_.id = newEntityId();
+    activeFleetIsSaved_ = false;
+    setDirty(true);
+    refreshProfiles();
+    showStatus(tr("Fleet copy ready. Save it as a new profile."));
+}
+
+void FleetPanel::deleteCurrentProfile()
+{
+    if (!activeFleetIsSaved_) {
+        return;
+    }
+    if (dirty_) {
+        const auto choice = QMessageBox::question(
+            this, tr("Delete fleet profile"),
+            tr("Delete this saved profile and discard its unsaved changes?"),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (choice != QMessageBox::Yes) {
+            return;
+        }
+    } else if (QMessageBox::question(
+                   this, tr("Delete fleet profile"), tr("Delete this saved fleet profile?"),
+                   QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+        return;
+    }
+
+    std::string error;
+    if (!profileStore_.remove(activeFleet_.id, &error)) {
+        showStatus(fromUtf8(error), true);
+        return;
+    }
+    activeFleet_ = {newEntityId(), {}, {}};
+    activeFleetIsSaved_ = false;
+    fleetName_->clear();
+    renderShips();
+    updateCapacitySummary();
+    setDirty(false);
+    showStatus(tr("Deleted fleet profile."));
+}
+
+void FleetPanel::addShip()
+{
+    readShipsFromTable();
+    activeFleet_.ships.push_back({newEntityId(), {}, 1});
+    const int newRow = static_cast<int>(activeFleet_.ships.size()) - 1;
+    renderShips(newRow);
+    updateCapacitySummary();
+    setDirty(true);
+    updateShipPreview();
+    if (auto *name = shipsTable_->item(newRow, 0)) {
+        shipsTable_->editItem(name);
+    }
+}
+
+void FleetPanel::saveSelectedShipAsQuickAdd()
+{
+    const int row = shipsTable_->currentRow();
+    if (row < 0 || row >= static_cast<int>(activeFleet_.ships.size())) {
+        showStatus(tr("Select a ship to save as a Quick Add preview."), true);
+        return;
+    }
+    readShipsFromTable();
+    activeFleet_.quickAddShipTemplate = activeFleet_.ships[static_cast<std::size_t>(row)];
+    setDirty(true);
+    updateShipPreview();
+    showStatus(tr("Saved %1 as the Quick Add ship preview. Save the fleet profile to keep it.")
+        .arg(fromUtf8(activeFleet_.quickAddShipTemplate->name.empty()
+                          ? std::string{"Unnamed ship"} : activeFleet_.quickAddShipTemplate->name)));
+}
+
+void FleetPanel::showQuickAddDialog()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Ship Preview and Quick Add"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *preview = new QLabel(&dialog);
+    preview->setWordWrap(true);
+    if (activeFleet_.quickAddShipTemplate) {
+        const auto &ship = *activeFleet_.quickAddShipTemplate;
+        preview->setText(tr("Saved preview: %1 · %2 container slots · %3 SCU")
+            .arg(fromUtf8(ship.name.empty() ? std::string{"Unnamed ship"} : ship.name))
+            .arg(ship.containerCapacity).arg(ship.totalCapacityScu()));
+    } else {
+        preview->setText(tr("Select a ship in the fleet table, then save it as a Quick Add preview."));
+    }
+    layout->addWidget(preview);
+
+    auto *actions = new QHBoxLayout;
+    auto *savePreview = new QPushButton(tr("Save Selected Ship as Preview"), &dialog);
+    auto *quickAdd = new QPushButton(tr("Add Preview to Fleet"), &dialog);
+    quickAdd->setEnabled(activeFleet_.quickAddShipTemplate.has_value());
+    actions->addWidget(savePreview);
+    actions->addWidget(quickAdd);
+    layout->addLayout(actions);
+
+    auto *close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    layout->addWidget(close);
+    connect(savePreview, &QPushButton::clicked, &dialog, [this, preview, quickAdd] {
+        saveSelectedShipAsQuickAdd();
+        if (activeFleet_.quickAddShipTemplate) {
+            const auto &ship = *activeFleet_.quickAddShipTemplate;
+            preview->setText(tr("Saved preview: %1 · %2 container slots · %3 SCU")
+                .arg(fromUtf8(ship.name.empty() ? std::string{"Unnamed ship"} : ship.name))
+                .arg(ship.containerCapacity).arg(ship.totalCapacityScu()));
+            quickAdd->setEnabled(true);
+        }
+    });
+    connect(quickAdd, &QPushButton::clicked, &dialog, [this, &dialog] {
+        quickAddSavedShip();
+        dialog.accept();
+    });
+    connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    dialog.exec();
+}
+
+void FleetPanel::quickAddSavedShip()
+{
+    if (!activeFleet_.quickAddShipTemplate) {
+        return;
+    }
+    readShipsFromTable();
+    auto ship = *activeFleet_.quickAddShipTemplate;
+    ship.id = newEntityId();
+    activeFleet_.ships.push_back(std::move(ship));
+    const int row = static_cast<int>(activeFleet_.ships.size()) - 1;
+    renderShips(row);
+    updateCapacitySummary();
+    setDirty(true);
+    updateShipPreview();
+    showStatus(tr("Added the saved ship preview to this fleet. Save the fleet profile to keep it."));
+}
+
+void FleetPanel::updateShipPreview()
+{
+    if (activeFleet_.quickAddShipTemplate) {
+        const auto &ship = *activeFleet_.quickAddShipTemplate;
+        shipPreviewLabel_->setText(tr("Quick Add preview: %1 · %2 container slots · %3 SCU")
+            .arg(fromUtf8(ship.name.empty() ? std::string{"Unnamed ship"} : ship.name))
+            .arg(ship.containerCapacity).arg(ship.totalCapacityScu()));
+        return;
+    }
+    const int row = shipsTable_->currentRow();
+    if (row < 0 || row >= static_cast<int>(activeFleet_.ships.size())) {
+        shipPreviewLabel_->setText(tr("Select a ship to preview its fleet entry."));
+        return;
+    }
+    const auto &ship = activeFleet_.ships[static_cast<std::size_t>(row)];
+    shipPreviewLabel_->setText(tr("Ship preview: %1 · %2 container slots · %3 SCU")
+        .arg(fromUtf8(ship.name.empty() ? std::string{"Unnamed ship"} : ship.name))
+        .arg(ship.containerCapacity).arg(ship.totalCapacityScu()));
+}
+
+void FleetPanel::removeSelectedShip()
+{
+    const int row = shipsTable_->currentRow();
+    if (row < 0 || row >= static_cast<int>(activeFleet_.ships.size())) {
+        return;
+    }
+    activeFleet_.ships.erase(activeFleet_.ships.begin() + row);
+    renderShips(std::min(row, static_cast<int>(activeFleet_.ships.size()) - 1));
+    updateCapacitySummary();
+    setDirty(true);
+}
+
+void FleetPanel::moveSelectedShip(int offset)
+{
+    const int row = shipsTable_->currentRow();
+    const int destination = row + offset;
+    if (row < 0 || destination < 0 || destination >= static_cast<int>(activeFleet_.ships.size())) {
+        return;
+    }
+    readShipsFromTable();
+    std::swap(activeFleet_.ships[static_cast<std::size_t>(row)],
+              activeFleet_.ships[static_cast<std::size_t>(destination)]);
+    renderShips(destination);
+    updateCapacitySummary();
+    setDirty(true);
+}
+
+void FleetPanel::updateShipCapacity(int row, int capacity)
+{
+    if (row < 0 || row >= static_cast<int>(activeFleet_.ships.size())) {
+        return;
+    }
+    auto &ship = activeFleet_.ships[static_cast<std::size_t>(row)];
+    ship.containerCapacity = capacity;
+    if (auto *total = shipsTable_->item(row, 2)) {
+        total->setText(QString::number(ship.totalCapacityScu()));
+    }
+    updateCapacitySummary();
+    setDirty(true);
+    updateShipPreview();
+}
+
+void FleetPanel::updateShipName(int row, const QString &name)
+{
+    if (row < 0 || row >= static_cast<int>(activeFleet_.ships.size())) {
+        return;
+    }
+    activeFleet_.ships[static_cast<std::size_t>(row)].name = toUtf8(name);
+    setDirty(true);
+    updateShipPreview();
+}
+
+void FleetPanel::showStatus(const QString &message, bool isError)
+{
+    statusLabel_->setText(message);
+    statusLabel_->setStyleSheet(isError ? QStringLiteral("color: #c0392b;") : QString{});
+}

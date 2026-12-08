@@ -1,0 +1,83 @@
+#pragma once
+
+#include "Core/Models/Models.h"
+
+#include <QPointF>
+#include <QWidget>
+
+#include <optional>
+#include <map>
+
+class QMouseEvent;
+class QPainter;
+class QFrame;
+class QLabel;
+class QResizeEvent;
+class QSpinBox;
+class QWheelEvent;
+
+class PyroMapWidget final : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit PyroMapWidget(QWidget *parent = nullptr);
+
+    void setRoutePlan(const pyro::core::RoutePlan &plan);
+    void setRoutePlanLabel(const QString &label);
+    void clearRoutePlan();
+    void setWorkCounts(const pyro::core::ContractSet &pickups,
+                       const pyro::core::ContractSet &dropoffs);
+    void selectStation(const QString &stationId);
+    void setHighlightedShipId(const QString &shipId);
+    void setStationEditingEnabled(bool enabled);
+    void saveStationPositions();
+
+public slots:
+    void fitToMap();
+
+signals:
+    void stationSelected(const QString &stationId, const QString &stationName);
+    void stationCountsChanged(const QString &stationId, int pickupCount, int dropoffCount);
+    void stationPositionChanged(const QString &stationName, double mapX, double mapY);
+    void stationLayoutStatus(const QString &message);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+
+private:
+    [[nodiscard]] QPointF toScreen(const pyro::core::Station &station) const;
+    [[nodiscard]] QPointF toMapPosition(const QPointF &screenPosition) const;
+    [[nodiscard]] const pyro::core::Station *stationAt(const QPointF &position) const;
+    void drawRoutePlan(QPainter &painter) const;
+    void drawStations(QPainter &painter) const;
+    void showStationCountEditor(const pyro::core::Station &station);
+    void positionStationCountEditor();
+    void syncStationCountEditor();
+
+    std::optional<pyro::core::RoutePlan> routePlan_;
+    QString routePlanLabel_ = QStringLiteral("ROUTE PLAN");
+    pyro::core::ContractSet pickupCounts_;
+    pyro::core::ContractSet dropoffCounts_;
+    QFrame *stationCountEditor_ = nullptr;
+    QLabel *stationCountEditorTitle_ = nullptr;
+    QSpinBox *stationPickupCount_ = nullptr;
+    QSpinBox *stationDropoffCount_ = nullptr;
+    std::optional<pyro::core::EntityId> stationCountEditorStationId_;
+    std::optional<pyro::core::EntityId> selectedStationId_;
+    std::optional<pyro::core::EntityId> hoveredStationId_;
+    std::optional<pyro::core::EntityId> highlightedShipId_;
+    std::optional<pyro::core::EntityId> draggingStationId_;
+    std::map<pyro::core::EntityId, QPointF> stationPositions_;
+    QPointF panOffset_;
+    QPointF lastMousePosition_;
+    double zoom_ = 1.0;
+    bool dragging_ = false;
+    bool stationEditingEnabled_ = false;
+};
