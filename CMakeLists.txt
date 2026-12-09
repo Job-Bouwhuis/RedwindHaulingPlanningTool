@@ -22,13 +22,15 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Network Widgets)
 
 add_executable(pyro_logistics_planner WIN32
     src/DeveloperOptions.h
     src/Application/Main.cpp
     src/Application/MainWindow.cpp
     src/Application/MainWindow.h
+    src/Core/World/WorldDataService.cpp
+    src/Core/World/WorldDataService.h
     resources.qrc
     src/UI/Panels/CasualModePanel.cpp
     src/UI/Panels/CasualModePanel.h
@@ -43,7 +45,7 @@ add_executable(pyro_logistics_planner WIN32
 )
 set_target_properties(pyro_logistics_planner PROPERTIES OUTPUT_NAME redwind_contract_planner)
 
-target_link_libraries(pyro_logistics_planner PRIVATE Qt6::Widgets)
+target_link_libraries(pyro_logistics_planner PRIVATE Qt6::Widgets Qt6::Network)
 target_include_directories(pyro_logistics_planner PRIVATE src)
 
 add_library(pyro_core
@@ -51,6 +53,11 @@ add_library(pyro_core
     src/Core/Models/Validation.cpp
     src/Core/World/DistanceMatrix.cpp
     src/Core/World/PyroWorld.cpp
+    src/Core/World/HaulingContractClassifier.cpp
+    src/Core/World/HaulingContractClassifier.h
+    src/Core/World/SourceDataModels.h
+    src/Core/World/WorldModel.cpp
+    src/Core/World/WorldModel.h
     src/Core/Models/Models.h
     src/Core/Models/Validation.h
     src/Core/World/DistanceMatrix.h

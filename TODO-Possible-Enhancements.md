@@ -4,6 +4,8 @@ This is a second, forward-looking TODO derived from [`Possible enhancements`](Po
 
 ## Source review and constraints
 
+Phase A findings are tracked in [docs/SCUNPACKED_DATA_REVIEW.md](docs/SCUNPACKED_DATA_REVIEW.md).
+
 The requested upstream source is [StarCitizenWiki/scunpacked-data](https://github.com/StarCitizenWiki/scunpacked-data/), described by its maintainers as Star Citizen game-file data produced with [ScDataDumper](https://github.com/octfx/ScDataDumper). Its current root includes `starmap.json`, `starmap_positions.json`, and `ships.json`; it also has a `ships/` directory of per-ship records and a `contracts/` directory containing thousands of individual JSON records. A reviewed contract record includes fields such as `MissionType`, `Title`, `DisplayTitle`, and location pools. These facts mean source parsing and explicit haul-only filtering need their own phase before importing everything into the app.
 
 Useful upstream references:
@@ -18,57 +20,61 @@ Useful upstream references:
 
 ### Project rules to preserve
 
-- Existing Pyro stations, their map layout, and the user-provided Gm matrix remain authoritative for those Pyro routes. Keep the 13 configured Pyro station names exact; add Stanton and Nyx from upstream data without replacing the Pyro set.
+- The GitHub repository is the leading authority for any world, location, station, position, ship, and contract data it provides. Repository values replace conflicting local values. Keep the supplied Pyro Gm grid as the fallback only for route legs for which the repository has no authoritative travel-distance value; never infer distances from positions.
 - Never compute operational travel distance from visual coordinates. Imported starmap positions may drive display geometry only. Jumpgate transitions must be represented in routes and counted; their Gm cost must be researched and explicitly sourced before it is used. Do not estimate it from visual coordinates. Until then, show the leg as unknown and do not claim a complete distance total.
 - Source data is fetched by the application from the GitHub repository and cached locally. Existing cached data must remain usable without network access.
 - Keep the main map and route exports as space-route visualizers. Planetary locations may be listed/identified as destinations, but exported space routes must not draw into or imply a planetside route; users navigate on a planet by reading that planet's map.
+- Contract entry should provide a helper to specify the actual contract(s) being planned and their pickup and dropoff locations. Contract endpoints may be planetary locations.
 - Ship prefabs must not have a user-customizable ship name. Retain the custom largest box size a ship can carry and the ship's available capacity; use largest-box counts for contract load estimates and account for leftover capacity as an extra margin.
 - Upstream mission and ship data are game-file extracts. Validate their structure and expose source/update provenance so data changes do not silently alter saved planning inputs.
 - This TODO covers the main “Possible enhancements” section only. Commodity-profit suggestions and UEX API integration from “very maybe maybe — not now” are deliberately excluded.
 
 ## Phase A — Inspect and model upstream data
 
-- [ ] Record the upstream repository branch/commit and inspect representative system, planetary location, ship, and contract records.
-- [ ] Document schemas and stable identifiers for starmap hierarchy, positions, ship cargo capacity, and mission type/location fields.
-- [ ] Identify and document the exact positive criteria for haul-only contracts; reject other mission families even when their names/descriptions mention cargo.
+- [ ] Record the exact upstream repository branch/commit used for the implementation snapshot.
+- [x] Inspect representative starmap, positions-file, ship, and contract records and identify the upstream files to consume.
+- [ ] Document schemas and stable identifiers for ship cargo capacity and mission type/location fields.
+- [x] Document starmap hierarchy and positions schemas, including the UUID join and explicit jump connection fields.
+- [x] Confirm that the upstream `starmap.json` contains Pyro, Stanton, and Nyx system/body entries with UUID, name, parent, and type/classification fields.
+- [x] Confirm the requested contract scope: import only dedicated cargo-hauling missions; exclude salvage and other mission families even when they contain hauling-related fields.
+- [ ] Inspect positive hauling and contrasting non-haul records to establish the exact, field-based import predicate.
+- [x] Implement conservative preliminary screening across mission/name text, descriptions, structured cargo amounts, generator family, and combat metadata.
+- [x] Add visible UI labels for likely cargo-only candidates that still need verification, ambiguous candidates, and candidates excluded for possible combat/mixed content.
+- [ ] Verify and tune the screening predicate against representative positive and negative records from the complete upstream catalog; never silently treat an uncertain candidate as confirmed cargo-only.
 - [ ] Confirm which fields represent a system, planet/moon, orbital station, landing zone, and local dropoff point.
-- [ ] Add source-data models separate from the current Pyro operational models, with optional/unavailable values where source fields are absent.
-- [ ] Define how the fixed Pyro station list maps to upstream records; preserve user names and existing route IDs where aliases are needed.
-- [ ] Define a schema version and provenance record containing repository URL, branch, commit/revision, retrieval time, and parser version.
+- [x] Add source-data models separate from the current planning models, with optional/unavailable values where source fields are absent.
+- [ ] Define how existing Pyro IDs, aliases, and saved route references map to authoritative upstream records; prefer repository names and values while retaining stable migration links.
+- [x] Define a schema version and provenance record containing repository URL, branch, commit/revision, retrieval time, and parser version.
 - [ ] Confirm the upstream data coverage for Stanton and Nyx and map all systems, planets/moons, orbital locations, jumpgate endpoints, and stations to stable IDs.
+- [x] Map available position entities and explicit jumpgate endpoints to starmap locations by source UUID.
+- [x] Treat source positional values as correct display geometry, apply the user's requested Pyro 180° 3D rotation around the Ruin-to-Endgame axis, and keep source coordinates out of route-distance calculations.
 
-**Phase complete when:** representative records have documented mappings, haul-only classification is explicit, and the design identifies which fields can and cannot be used for routing.
+**Phase complete when:** representative records have documented mappings, the dedicated-haul import predicate is verified against positive and negative examples, and the design identifies which fields can and cannot be used for routing. Phase A is in progress; the data-model foundation and initial source review are started, while exact schemas, source revision, haul-field predicate, and legacy-ID mapping remain open.
 
-## Phase B — Multi-system world and route model
+## Phase B — GitHub data updates and multi-system route foundation
 
-- [ ] Extend the world model from one system to a collection of systems with stable system/location identifiers.
-- [ ] Model planetary surfaces and local dropoff locations as distinct hierarchical destinations, not as system-space stations.
-- [ ] Add route legs that distinguish within-system travel, planet/local destination selection, and jumpgate transitions.
-- [ ] Represent unknown distances explicitly and propagate unavailable legs into route validation and UI warnings.
+- [x] Extend the core world model to hold multiple systems with stable app IDs and upstream UUIDs.
+- [x] Model landing zones and surface locations as distinct hierarchical destinations, not as system-space stations.
+- [x] Add route legs that distinguish within-system travel, planetary endpoints, and jumpgate transitions.
+- [x] Represent unknown distances explicitly, and propagate unavailable legs into route summaries and user-facing warnings.
+- [x] Import explicit jump-point links from the source `connections` array by endpoint UUID; retain reciprocal destination-system Gateway naming only as a fallback when a source link is absent.
 - [ ] Research and cite a defensible jumpgate travel cost in Gm; make the value configurable/data-backed, and keep it unset until the research step is complete.
-- [ ] Count and display each jumpgate transition in route plans even while its distance is unknown; once sourced, include its Gm cost in flight totals and optimization.
-- [ ] Update casual and event route planning to partition jobs by system and account for system transitions without inventing costs.
-- [ ] Expand system selection and route coverage to include the upstream Stanton and Nyx maps alongside existing Pyro.
-- [ ] Preserve current single-system Pyro plans and saved fleet/event data through versioned migration or backward-compatible defaults.
+- [x] Count and display jumpgate transitions in route plans even while their distance is unknown; include a Gm cost only when configured from a source.
+- [x] Fetch the repository's current default branch and immutable commit SHA from GitHub in the app.
+- [x] Fetch and cache `starmap.json` and `starmap_positions.json` by commit, validating both before activating a snapshot.
+- [x] Keep the previous valid cache active if an update fails; keep raw cached data available offline.
+- [x] Add an on-demand “Update Game Data” action and a non-blocking startup refresh check after three months.
+- [x] Record source URL, branch, commit, retrieval time, and parser schema version with each cached snapshot.
+- [x] Parse the active snapshot's position entities, UUID joins, and explicit jump connections into the world model; preserve XYZ as raw source geometry.
+- [ ] Feed imported world locations and jumpgate relationships into the casual and event route optimizers.
+- [x] Add source-backed map selection for Stanton and Nyx alongside Pyro; multi-system route optimization remains open.
+- [x] Preserve current single-system Pyro planning and saved fleet/event fields through backward-compatible defaults; the new routing metadata is optional.
 
-**Phase complete when:** existing Pyro planning still behaves as before and multi-system routes correctly report unresolved jumpgate distances instead of generating misleading totals.
+**Phase status:** the app now fetches, validates, caches, and parses the active upstream starmap snapshot. It joins position entities to starmap locations by UUID and imports explicit jump connections from endpoint UUIDs; X/Y now render as display geometry under the user's direction, while all coordinates remain excluded from distance math. The route core models unknown jump distances and warns instead of presenting incomplete totals. The in-app map now selects source-backed systems; casual/event optimizers and contract inputs still use the Pyro-only matrix. The source `fuel_cost` is not a Gm distance and is not used as one.
 
-## Phase C — Cached GitHub data and scheduled refresh
+**Phase complete when:** the active cached snapshot feeds source-backed systems and endpoints to the route planner, current Pyro values remain the fallback where no repository travel distance exists, and cross-system routes report unresolved jumps without misleading totals.
 
-- [ ] Implement an application data service that fetches the configured `StarCitizenWiki/scunpacked-data` source directly from GitHub.
-- [ ] Cache the needed repository data locally so the app launches and supports planning offline using the latest successful cached snapshot.
-- [ ] Add a manual “Update game data” action that fetches and applies the latest source revision.
-- [ ] Automatically check for and apply source updates every three months, using stored last-successful-update metadata; do not block the UI while checking.
-- [ ] If offline or an update fails, retain and use the last valid cache, report that it is stale/unavailable, and retry on a later eligible check.
-- [ ] Fetch into staging, validate required files and schemas, then atomically replace the managed cache only after full validation.
-- [ ] Record repository revision/commit, retrieval time, parser/schema version, and update summary with the cached snapshot.
-- [ ] Keep the existing working data and report errors when network access, parsing, or validation fails.
-- [ ] Never overwrite user-authored Pyro layout, saved fleets/prefabs, event team templates, or active contract inputs.
-- [ ] Ensure update and cache paths work with the Linux and Windows packaging layouts; Windows runtime testing remains deferred to the later Windows test pass.
-
-**Phase complete when:** the app can use a cached GitHub snapshot offline, update on demand, and perform a non-blocking automatic refresh after three months while preserving the previous valid cache on failure.
-
-## Phase D — Source import and haul-contract catalog
+## Phase C — Source import and haul-contract catalog
 
 - [ ] Implement a source reader for `starmap.json`, `starmap_positions.json`, `ships.json`/per-ship records, and `contracts/*.json`.
 - [ ] Make parsing resilient to missing, additional, and malformed fields; retain diagnostics for skipped records.
@@ -83,10 +89,10 @@ Useful upstream references:
 
 **Phase complete when:** a local import produces validated catalogs and only haul contracts are exposed to planning.
 
-## Phase E — Expanded space map and planetary rendering
+## Phase D — Expanded space map and planetary rendering
 
-- [ ] Expand the in-app space map to render Stanton and Nyx alongside Pyro.
-- [ ] Render star systems, planets/moons, orbital bodies, stations, and jumpgate endpoints using the repository's logical positions and hierarchy.
+- [x] Expand the in-app space map to render Stanton and Nyx alongside Pyro using a source-backed system selector.
+- [x] Render stars, planets/moons, orbital bodies, stations, and jumpgate endpoints using repository positions and hierarchy; draw planetary orbit rings and only draw station rings when separated from existing body orbits. Hide surface/landing locations on the system map for a future planetary view, and avoid overlapping labels.
 - [ ] Add a reusable sphere view for planetary bodies with documented coordinate conversion from upstream planetary map/position data.
 - [ ] Render source-provided planetary locations on the correct body sphere and support pan/rotate/zoom plus selection and readable labels.
 - [ ] Show a planetary destination as a destination marker/label in a space plan, but never render a planetside path in the space map or exported cargo-route image.
@@ -94,7 +100,19 @@ Useful upstream references:
 - [ ] Clearly separate display coordinates from operational distance values; do not derive route distances from globe geometry.
 - [ ] Provide graceful fallback rendering when a location has incomplete coordinates or is not mappable.
 
-**Phase complete when:** the in-app map covers Pyro, Stanton, and Nyx, planetary bodies and repository-backed locations render in the right hierarchy, and exported space routes stay at the space-route level.
+**Phase complete when:** the in-app map covers Pyro, Stanton, and Nyx, planetary bodies and repository-backed locations render in the right hierarchy, and exported space routes stay at the space-route level. The source-backed 2D system maps are now in the UI; planetary sphere views and export verification remain open.
+
+## Phase E — Contract helper and endpoint selection
+
+- [ ] Add a guided contract helper to make it quick to specify one or more active contracts and where each contract is picked up and delivered.
+- [ ] Let users choose pickup and dropoff endpoints by searching/selecting from the location list, including planetary locations from the imported repository data.
+- [ ] Let users choose pickup and dropoff endpoints directly from the rendered map by clicking a location and using the existing in-map popup/control pattern.
+- [ ] Extend the in-map popup to identify the selected location and assign it to the relevant contract as a pickup or dropoff, while preserving the existing station pickup/dropoff count controls for the modes that use counts.
+- [ ] Represent space stations and planetary locations as valid contract endpoints while keeping the route visualization at the space level; label the planet and local destination without drawing a planetside route.
+- [ ] Keep manually entered contract details separate from the fetched contract catalog so users can plan contracts not represented in source data.
+- [ ] Ensure changing or removing a contract updates the shared route map and route exports consistently.
+
+**Phase complete when:** users can quickly define active contracts and their endpoints either from a searchable location list or by selecting locations in the map popup, including planetary pickup/dropoff endpoints.
 
 ## Phase F — Verification, migration, and release readiness
 
@@ -104,6 +122,7 @@ Useful upstream references:
 - [ ] Add globe-coordinate and location-selection tests for valid and incomplete position data.
 - [ ] Add tests for three-month refresh timing, offline cache fallback, and source revision/provenance display.
 - [ ] Add tests confirming that exported space routes identify planetary destinations without drawing planetside paths.
+- [ ] Add tests for creating/editing multiple contracts and selecting space or planetary endpoints by list search and map selection.
 - [ ] Add ship-prefab tests for largest-box constraints, leftover-capacity margin handling, and absence of custom prefab ship names.
 - [ ] Verify older saved fleets, prefabs, and events still load after model/schema changes.
 - [ ] Verify clean Linux build and update flow; schedule Windows build/update verification for the later Windows test pass.

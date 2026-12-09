@@ -1,6 +1,7 @@
 #include "Application/MainWindow.h"
 
 #include "DeveloperOptions.h"
+#include "Core/World/WorldDataService.h"
 #include "UI/Panels/CasualModePanel.h"
 #include "UI/Panels/ContractPanel.h"
 #include "UI/Panels/EventModePanel.h"
@@ -8,6 +9,7 @@
 #include "UI/Map/PyroMapWidget.h"
 
 #include <QHBoxLayout>
+#include <QComboBox>
 #include <QIcon>
 #include <QLabel>
 #include <QPushButton>
@@ -15,7 +17,10 @@
 #include <QScrollArea>
 #include <QTabWidget>
 #include <QVBoxLayout>
+#include <QSignalBlocker>
 #include <QWidget>
+
+#include <memory>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -32,9 +37,16 @@ MainWindow::MainWindow(QWidget *parent)
     auto *mapLayout = new QVBoxLayout(mapPage);
     auto *mapControls = new QHBoxLayout;
     auto *mapDescription = new QLabel(tr("Shared live route map"), mapPage);
+    auto *systemSelector = new QComboBox(mapPage);
+    systemSelector->setMinimumWidth(140);
+    systemSelector->setAccessibleName(tr("Map system"));
+    systemSelector->setToolTip(tr("Choose the star system displayed on the map."));
+    auto *updateGameDataButton = new QPushButton(tr("Update Game Data"), mapPage);
     auto *fitMapButton = new QPushButton(tr("Fit Map"), mapPage);
     mapControls->addWidget(mapDescription);
     mapControls->addStretch(1);
+    mapControls->addWidget(systemSelector);
+    mapControls->addWidget(updateGameDataButton);
     mapControls->addWidget(fitMapButton);
 
     auto *mapWidget = new PyroMapWidget(mapPage);
@@ -43,6 +55,13 @@ MainWindow::MainWindow(QWidget *parent)
     mapLayout->addWidget(mapWidget, 1);
     mapLayout->addWidget(mapStatus);
     connect(fitMapButton, &QPushButton::clicked, mapWidget, &PyroMapWidget::fitToMap);
+    connect(systemSelector, qOverload<int>(&QComboBox::currentIndexChanged), mapWidget,
+        [systemSelector, mapWidget, mapStatus](int index) {
+            if (index < 0) return;
+            mapWidget->setCurrentSystemId(systemSelector->currentData().toString());
+            mapStatus->setText(QObject::tr("Map system: %1")
+                .arg(systemSelector->currentText()));
+        });
 
     if constexpr (pyro::developer::EnableStationMapEditor) {
         auto *editPositionsButton = new QPushButton(tr("Edit Positions"), mapPage);
@@ -134,4 +153,55 @@ MainWindow::MainWindow(QWidget *parent)
     workspace->setStretchFactor(1, 1);
     workspace->setSizes({820, 680});
     setCentralWidget(workspace);
+
+    worldDataService_ = new pyro::core::WorldDataService(this);
+    const auto showSnapshotStatus = [this, mapStatus, mapWidget, systemSelector](const pyro::core::WorldDataUpdateResult &result) {
+        if (!result.snapshot) {
+            mapStatus->setText(result.message);
+            return;
+        }
+        QString parseError;
+        const auto world = worldDataService_->cachedWorldMap(&parseError);
+        if (!world) {
+            mapStatus->setText(result.message + tr(" World data could not be loaded: %1").arg(parseError));
+            return;
+        }
+        const QString previousSystemId = mapWidget->currentSystemId();
+        auto sharedWorld = std::make_shared<const pyro::core::WorldMapData>(*world);
+        mapWidget->setWorldMapData(sharedWorld);
+        {
+            const QSignalBlocker blocker(systemSelector);
+            systemSelector->clear();
+            for (const auto &system : world->systems) {
+                systemSelector->addItem(QString::fromStdString(system.name),
+                                        QString::fromStdString(system.id));
+            }
+            int desiredIndex = systemSelector->findData(previousSystemId);
+            if (desiredIndex < 0) desiredIndex = systemSelector->findData(mapWidget->currentSystemId());
+            if (desiredIndex >= 0) systemSelector->setCurrentIndex(desiredIndex);
+        }
+        mapStatus->setText(result.message + tr(" Parsed %1 systems, %2 locations, and %3 explicit jump connections.")
+            .arg(static_cast<qulonglong>(world->systems.size()))
+            .arg(static_cast<qulonglong>(world->locations.size()))
+            .arg(static_cast<qulonglong>(world->jumpgates.size()))
+            + (world->importWarnings.empty() ? QString{} : tr(" %1 source records were skipped or need review.")
+                .arg(static_cast<qulonglong>(world->importWarnings.size()))));
+    };
+    connect(updateGameDataButton, &QPushButton::clicked, this,
+        [this, updateGameDataButton, mapStatus, showSnapshotStatus] {
+            updateGameDataButton->setEnabled(false);
+            mapStatus->setText(tr("Fetching and validating game data from GitHub…"));
+            worldDataService_->refresh([updateGameDataButton, showSnapshotStatus](pyro::core::WorldDataUpdateResult result) {
+                updateGameDataButton->setEnabled(true);
+                showSnapshotStatus(result);
+            });
+        });
+
+    if (const auto cached = worldDataService_->cachedSnapshot()) {
+        showSnapshotStatus({true, cached, tr("Offline game data cache available · revision %1.")
+            .arg(cached->commit.left(10))});
+    } else {
+        mapStatus->setText(tr("No cached game data yet · checking GitHub"));
+    }
+    worldDataService_->checkScheduledUpdate(showSnapshotStatus);
 }

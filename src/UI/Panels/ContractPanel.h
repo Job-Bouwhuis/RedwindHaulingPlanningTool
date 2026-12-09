@@ -1,11 +1,13 @@
 #pragma once
 
 #include "Core/Models/Models.h"
+#include "Core/World/SourceDataModels.h"
 
 #include <QWidget>
 
 class QLabel;
 class QComboBox;
+class QListWidget;
 class QSpinBox;
 class QTableWidget;
 
@@ -25,6 +27,7 @@ public slots:
     void resetCounts();
     void selectStation(const QString &stationId);
     void setStationCounts(const QString &stationId, int pickupCount, int dropoffCount);
+    void setSourceContractReviews(const std::vector<pyro::core::HaulingContractReview> &reviews);
 
 signals:
     void stationSelectionRequested(const QString &stationId);
@@ -39,5 +42,6 @@ private:
     QComboBox *maxBoxSizeSelector_ = nullptr;
     QSpinBox *estimatedBoxesSelector_ = nullptr;
     QTableWidget *stationsTable_ = nullptr;
+    QListWidget *sourceContractReviewList_ = nullptr;
     QLabel *totalLabel_ = nullptr;
 };

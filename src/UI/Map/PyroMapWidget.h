@@ -1,12 +1,16 @@
 #pragma once
 
 #include "Core/Models/Models.h"
+#include "Core/World/WorldModel.h"
 
 #include <QPointF>
+#include <QRectF>
 #include <QWidget>
 
 #include <optional>
 #include <map>
+#include <memory>
+#include <array>
 
 class QMouseEvent;
 class QPainter;
@@ -23,6 +27,9 @@ class PyroMapWidget final : public QWidget
 public:
     explicit PyroMapWidget(QWidget *parent = nullptr);
 
+    void setWorldMapData(std::shared_ptr<const pyro::core::WorldMapData> worldMap);
+    void setCurrentSystemId(const QString &systemId);
+    [[nodiscard]] QString currentSystemId() const;
     void setRoutePlan(const pyro::core::RoutePlan &plan);
     void setRoutePlanLabel(const QString &label);
     void clearRoutePlan();
@@ -53,15 +60,27 @@ protected:
 
 private:
     [[nodiscard]] QPointF toScreen(const pyro::core::Station &station) const;
+    [[nodiscard]] QPointF toScreen(const pyro::core::WorldLocation &location) const;
+    [[nodiscard]] QPointF mapPoint(const pyro::core::WorldLocation &location) const;
+    [[nodiscard]] bool showingSourceSystem() const;
+    void rebuildSourceBounds();
     [[nodiscard]] QPointF toMapPosition(const QPointF &screenPosition) const;
     [[nodiscard]] const pyro::core::Station *stationAt(const QPointF &position) const;
     void drawRoutePlan(QPainter &painter) const;
     void drawStations(QPainter &painter) const;
+    void drawSourceSystem(QPainter &painter) const;
     void showStationCountEditor(const pyro::core::Station &station);
     void positionStationCountEditor();
     void syncStationCountEditor();
 
     std::optional<pyro::core::RoutePlan> routePlan_;
+    std::shared_ptr<const pyro::core::WorldMapData> worldMap_;
+    std::optional<pyro::core::EntityId> currentSystemId_;
+    QRectF sourcePositionBounds_;
+    std::array<double, 3> sourceRotationAxisOrigin_{};
+    std::array<double, 3> sourceRotationAxisDirection_{};
+    bool rotateSourceSystem_ = false;
+    bool hasSourcePositions_ = false;
     QString routePlanLabel_ = QStringLiteral("ROUTE PLAN");
     pyro::core::ContractSet pickupCounts_;
     pyro::core::ContractSet dropoffCounts_;

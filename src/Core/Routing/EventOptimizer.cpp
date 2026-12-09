@@ -717,6 +717,8 @@ EventOptimizationResult EventOptimizer::refresh(
         // The first team vessel represents this team's shared route on the map.
         result.routePlan.shipRoutes.push_back({team.shipIds.front(), Route{start, std::move(stops)}});
     }
+    updateJumpgateSummary(result.routePlan, distances);
+    result.warnings = result.routePlan.warnings;
     return result;
 }
 

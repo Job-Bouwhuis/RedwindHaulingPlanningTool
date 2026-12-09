@@ -4,9 +4,12 @@
 
 #include <QAbstractSpinBox>
 #include <QComboBox>
+#include <QColor>
 #include <QFormLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QListWidget>
+#include <QListWidgetItem>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -42,6 +45,14 @@ ContractPanel::ContractPanel(QWidget *parent)
     headingFont.setBold(true);
     heading->setFont(headingFont);
     layout->addWidget(heading);
+
+    sourceContractReviewList_ = new QListWidget(this);
+    sourceContractReviewList_->setAccessibleName(tr("Source hauling contract screening"));
+    sourceContractReviewList_->setMaximumHeight(120);
+    sourceContractReviewList_->setToolTip(tr(
+        "Possible combat or uncertain contracts are called out here instead of being silently treated as cargo-only."));
+    sourceContractReviewList_->addItem(tr("GitHub contract screening will appear here after source data is loaded."));
+    layout->addWidget(sourceContractReviewList_);
 
     auto *loadSettings = new QFormLayout;
     maxBoxSizeSelector_ = new QComboBox(this);
@@ -166,6 +177,62 @@ void ContractPanel::setStationCounts(const QString &stationId, int pickupCount, 
             dropoff->setValue(dropoffCount);
         }
         return;
+    }
+}
+
+void ContractPanel::setSourceContractReviews(
+    const std::vector<pyro::core::HaulingContractReview> &reviews)
+{
+    sourceContractReviewList_->clear();
+    int likelyCargoOnly = 0;
+    int visibleReviews = 0;
+    for (const auto &review : reviews) {
+        using pyro::core::HaulingContractDisposition;
+        if (review.disposition == HaulingContractDisposition::NotHauling) {
+            continue;
+        }
+        if (review.disposition == HaulingContractDisposition::LikelyCargoOnly) {
+            ++likelyCargoOnly;
+            const QString name = fromUtf8(review.displayName.empty()
+                ? review.sourceUuid : review.displayName);
+            auto *item = new QListWidgetItem(
+                tr("LIKELY CARGO-ONLY — VERIFY: %1").arg(name), sourceContractReviewList_);
+            item->setToolTip(tr("Source ID: %1\n%2")
+                .arg(fromUtf8(review.sourceUuid), review.reasons.empty()
+                    ? tr("Heuristic classification; cargo-only status is not guaranteed.")
+                    : fromUtf8(review.reasons.front())));
+            item->setForeground(QColor(255, 195, 72));
+            ++visibleReviews;
+            continue;
+        }
+
+        const QString name = fromUtf8(review.displayName.empty()
+            ? review.sourceUuid : review.displayName);
+        const bool uncertain = review.disposition == HaulingContractDisposition::NeedsReview;
+        const QString category = uncertain ? tr("REVIEW") : tr("POSSIBLE COMBAT — EXCLUDED");
+        QString reason;
+        if (!review.reasons.empty()) {
+            reason = fromUtf8(review.reasons.front());
+            if (review.reasons.size() > 1) {
+                reason += tr(" (+%1 more reasons)")
+                    .arg(static_cast<qulonglong>(review.reasons.size() - 1));
+            }
+        }
+        auto *item = new QListWidgetItem(tr("%1: %2 — %3").arg(category, name, reason),
+                                         sourceContractReviewList_);
+        item->setToolTip(tr("Source ID: %1\n%2")
+            .arg(fromUtf8(review.sourceUuid), reason));
+        item->setForeground(uncertain ? QColor(255, 195, 72) : QColor(255, 112, 112));
+        ++visibleReviews;
+    }
+
+    if (visibleReviews == 0) {
+        sourceContractReviewList_->addItem(
+            tr("No cargo-hauling candidates found in the loaded source data."));
+    } else if (likelyCargoOnly > 0) {
+        sourceContractReviewList_->insertItem(0,
+            tr("%1 likely cargo-only candidate(s) are marked VERIFY; screening is heuristic.")
+                .arg(likelyCargoOnly));
     }
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
@@ -145,6 +146,9 @@ struct RoutePlan {
     std::vector<ShipRoute> shipRoutes;
     std::map<EntityId, int> unassignedContractsByStation;
     std::vector<std::string> warnings;
+    bool distanceComplete = true;
+    std::size_t jumpgateCount = 0;
+    bool jumpgateCountComplete = true;
 };
 
 } // namespace pyro::core

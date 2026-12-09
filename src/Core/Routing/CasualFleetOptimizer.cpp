@@ -440,7 +440,9 @@ CasualFleetPlanResult CasualFleetOptimizer::optimize(
     }
 
     if (request.requirePickupDropoffPairs) {
-        return optimizeCapacityAwareHauls(request, distances, std::move(result));
+        auto capacityAware = optimizeCapacityAwareHauls(request, distances, std::move(result));
+        updateJumpgateSummary(capacityAware.routePlan, distances);
+        return capacityAware;
     }
 
     const auto orderedWork = orderedWorkStations(request.contractAvailability);
@@ -621,6 +623,12 @@ CasualFleetPlanResult CasualFleetOptimizer::optimize(
             combinedDistance += distance;
         }
         result.statistics.combinedDistanceGm = combinedDistance;
+    }
+    updateJumpgateSummary(result.routePlan, distances);
+    if (!result.routePlan.distanceComplete) {
+        // A partial sum can look like a real fleet total. Hide it when any leg lacks
+        // a sourced distance, including a jumpgate transition.
+        result.statistics.combinedDistanceGm.reset();
     }
     return result;
 }

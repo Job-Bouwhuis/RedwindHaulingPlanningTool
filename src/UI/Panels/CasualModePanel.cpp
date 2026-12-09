@@ -273,12 +273,17 @@ void CasualModePanel::renderPlan()
     const QString combinedDistance = statistics.combinedDistanceGm
         ? QString::fromStdString(pyro::core::formatDistanceGm(*statistics.combinedDistanceGm))
         : tr("unavailable");
-    statisticsLabel_->setText(tr("Contracts: %1 assigned / %2 total\nShips: %3 active / %4 unused\nCombined distance: %5")
+    QString jumpgateSummary = tr("Jumpgates: %1").arg(result_->routePlan.jumpgateCount);
+    if (!result_->routePlan.jumpgateCountComplete) {
+        jumpgateSummary += tr(" (count incomplete: cross-system connection unmapped)");
+    }
+    statisticsLabel_->setText(tr("Contracts: %1 assigned / %2 total\nShips: %3 active / %4 unused\nCombined distance: %5\n%6")
         .arg(statistics.assignedContracts)
         .arg(statistics.totalAvailableContracts)
         .arg(statistics.activeShipCount)
         .arg(statistics.unusedShipCount)
-        .arg(combinedDistance));
+        .arg(combinedDistance)
+        .arg(jumpgateSummary));
 
     auto *allRoutes = new QListWidgetItem(tr("All ship routes"), routesList_);
     allRoutes->setData(Qt::UserRole, QString{});

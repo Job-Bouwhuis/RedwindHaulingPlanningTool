@@ -6,6 +6,7 @@
 
 #include <QDir>
 #include <QFileDialog>
+#include <QFontMetricsF>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -22,6 +23,7 @@
 #include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStringList>
 #include <QToolTip>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -30,6 +32,10 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -48,6 +54,62 @@ QPointF arrowPoint(const QPointF &tip, const QPointF &direction, double along, d
 {
     const QPointF normal{-direction.y(), direction.x()};
     return tip - direction * along + normal * across;
+}
+
+std::optional<QPointF> sourcePoint(const pyro::core::WorldLocation &location)
+{
+    if (!location.sourcePosition || location.sourcePosition->components.size() < 3) {
+        return std::nullopt;
+    }
+    return QPointF(location.sourcePosition->components[0], location.sourcePosition->components[1]);
+}
+
+bool isStationKind(pyro::core::WorldLocationKind kind)
+{
+    using pyro::core::WorldLocationKind;
+    return kind == WorldLocationKind::OrbitalStation || kind == WorldLocationKind::SpaceStation;
+}
+
+bool isSystemMapLocation(pyro::core::WorldLocationKind kind)
+{
+    using pyro::core::WorldLocationKind;
+    return kind == WorldLocationKind::Star || kind == WorldLocationKind::Planet
+        || kind == WorldLocationKind::Moon || kind == WorldLocationKind::AsteroidBelt
+        || kind == WorldLocationKind::OrbitalStation || kind == WorldLocationKind::SpaceStation
+        || kind == WorldLocationKind::JumpPoint;
+}
+
+QString normalizedLocationName(QString name)
+{
+    name = name.trimmed().toCaseFolded();
+    name.remove(QLatin1Char('\''));
+    name.remove(QLatin1Char(' '));
+    return name;
+}
+
+std::optional<pyro::core::EntityId> legacyPyroStationId(const pyro::core::WorldLocation &location)
+{
+    const QString importedName = normalizedLocationName(QString::fromStdString(location.name));
+    static const std::map<pyro::core::EntityId, QStringList> sourceAliases{
+        {"rat", {QStringLiteral("Rat's Nest")}},
+        {"megumi", {QStringLiteral("Megumi Refueling")}},
+        {"starlight", {QStringLiteral("Starlight Service Station")}},
+        {"rods", {QStringLiteral("Rod's Fuel 'N Supplies")}},
+        {"dudley", {QStringLiteral("Dudley & Daughters")}},
+        {"ruin", {QStringLiteral("Ruin Station")}},
+    };
+    for (const auto &station : pyro::core::pyroStations()) {
+        if (normalizedLocationName(QString::fromStdString(station.name)) == importedName) {
+            return station.id;
+        }
+        const auto aliases = sourceAliases.find(station.id);
+        if (aliases != sourceAliases.end()
+            && std::any_of(aliases->second.cbegin(), aliases->second.cend(),
+                [&importedName](const QString &alias) {
+                    return normalizedLocationName(alias) == importedName;
+                })) return station.id;
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -139,6 +201,51 @@ void PyroMapWidget::setRoutePlan(const pyro::core::RoutePlan &plan)
 {
     routePlan_ = plan;
     update();
+}
+
+void PyroMapWidget::setWorldMapData(std::shared_ptr<const pyro::core::WorldMapData> worldMap)
+{
+    worldMap_ = std::move(worldMap);
+    const auto exists = [this](const pyro::core::EntityId &id) {
+        return worldMap_ && std::any_of(worldMap_->systems.begin(), worldMap_->systems.end(),
+            [&id](const auto &system) { return system.id == id; });
+    };
+    if (!currentSystemId_ || !exists(*currentSystemId_)) {
+        currentSystemId_.reset();
+        if (worldMap_) {
+            const auto pyroSystem = std::find_if(worldMap_->systems.begin(), worldMap_->systems.end(),
+                [](const auto &system) {
+                    QString name = QString::fromStdString(system.name).trimmed().toCaseFolded();
+                    if (name.endsWith(QStringLiteral(" system"))) name.chop(7);
+                    return name == QStringLiteral("pyro");
+                });
+            const auto selected = pyroSystem == worldMap_->systems.end()
+                ? worldMap_->systems.begin() : pyroSystem;
+            if (selected != worldMap_->systems.end()) currentSystemId_ = selected->id;
+        }
+    }
+    rebuildSourceBounds();
+    update();
+}
+
+void PyroMapWidget::setCurrentSystemId(const QString &systemId)
+{
+    if (!worldMap_) return;
+    const auto found = std::find_if(worldMap_->systems.begin(), worldMap_->systems.end(),
+        [&systemId](const auto &system) {
+            return QString::fromStdString(system.id) == systemId;
+        });
+    if (found == worldMap_->systems.end()) return;
+    currentSystemId_ = found->id;
+    rebuildSourceBounds();
+    selectedStationId_.reset();
+    stationCountEditor_->hide();
+    update();
+}
+
+QString PyroMapWidget::currentSystemId() const
+{
+    return currentSystemId_ ? QString::fromStdString(*currentSystemId_) : QString{};
 }
 
 void PyroMapWidget::setRoutePlanLabel(const QString &label)
@@ -291,6 +398,14 @@ void PyroMapWidget::syncStationCountEditor()
 
 QPointF PyroMapWidget::toScreen(const pyro::core::Station &station) const
 {
+    if (showingSourceSystem() && worldMap_ && currentSystemId_) {
+        const auto location = std::find_if(worldMap_->locations.begin(), worldMap_->locations.end(),
+            [this, &station](const auto &candidate) {
+                return candidate.systemId == *currentSystemId_
+                    && legacyPyroStationId(candidate) == std::optional<pyro::core::EntityId>{station.id};
+            });
+        if (location != worldMap_->locations.end() && sourcePoint(*location)) return toScreen(*location);
+    }
     constexpr double WorldWidth = 1000.0;
     constexpr double WorldHeight = 720.0;
     const double scale = std::min((width() - 72.0) / WorldWidth,
@@ -301,6 +416,106 @@ QPointF PyroMapWidget::toScreen(const pyro::core::Station &station) const
         ? QPointF(station.mapX, station.mapY) : position->second;
     return center + QPointF((mapPosition.x() - 0.5) * WorldWidth * scale,
                             (mapPosition.y() - 0.5) * WorldHeight * scale);
+}
+
+QPointF PyroMapWidget::toScreen(const pyro::core::WorldLocation &location) const
+{
+    if (!location.sourcePosition || location.sourcePosition->components.size() < 3 || !hasSourcePositions_) {
+        return rect().center() + panOffset_;
+    }
+    const QPointF locationPoint = mapPoint(location);
+    const double spanX = std::max(1.0, sourcePositionBounds_.width());
+    const double spanY = std::max(1.0, sourcePositionBounds_.height());
+    const double scale = std::min((width() - 96.0) / spanX, (height() - 96.0) / spanY) * zoom_;
+    const QPointF sourceCenter = sourcePositionBounds_.center();
+    const QPointF delta = locationPoint - sourceCenter;
+    return rect().center() + panOffset_ + QPointF(delta.x() * scale, delta.y() * scale);
+}
+
+QPointF PyroMapWidget::mapPoint(const pyro::core::WorldLocation &location) const
+{
+    const auto &position = location.sourcePosition->components;
+    std::array<double, 3> point{position[0], position[1], position[2]};
+    if (!rotateSourceSystem_) return {point[0], point[1]};
+
+    // A 180-degree spatial rotation about the Ruin-to-Endgame axis preserves
+    // both anchors while turning the Pyro map to the user's familiar view.
+    std::array<double, 3> relative{};
+    double projection = 0.0;
+    for (std::size_t axis = 0; axis < relative.size(); ++axis) {
+        relative[axis] = point[axis] - sourceRotationAxisOrigin_[axis];
+        projection += relative[axis] * sourceRotationAxisDirection_[axis];
+    }
+    for (std::size_t axis = 0; axis < point.size(); ++axis) {
+        point[axis] = sourceRotationAxisOrigin_[axis]
+            + 2.0 * projection * sourceRotationAxisDirection_[axis] - relative[axis];
+    }
+    return {point[0], point[1]};
+}
+
+void PyroMapWidget::rebuildSourceBounds()
+{
+    sourcePositionBounds_ = {};
+    hasSourcePositions_ = false;
+    rotateSourceSystem_ = false;
+    if (!worldMap_ || !currentSystemId_) return;
+
+    const auto currentSystem = std::find_if(worldMap_->systems.begin(), worldMap_->systems.end(),
+        [this](const auto &system) { return system.id == *currentSystemId_; });
+    if (currentSystem != worldMap_->systems.end()) {
+        QString systemName = QString::fromStdString(currentSystem->name).trimmed().toCaseFolded();
+        if (systemName.endsWith(QStringLiteral(" system"))) systemName.chop(7);
+        if (systemName == QStringLiteral("pyro")) {
+            const pyro::core::WorldLocation *ruin = nullptr;
+            const pyro::core::WorldLocation *endgame = nullptr;
+            for (const auto &location : worldMap_->locations) {
+                if (location.systemId != *currentSystemId_ || !sourcePoint(location)) continue;
+                const auto stationId = legacyPyroStationId(location);
+                if (stationId == std::optional<pyro::core::EntityId>{"ruin"}) ruin = &location;
+                if (stationId == std::optional<pyro::core::EntityId>{"endgame"}) endgame = &location;
+            }
+            if (ruin && endgame) {
+                const auto &ruinPosition = ruin->sourcePosition->components;
+                const auto &endgamePosition = endgame->sourcePosition->components;
+                double lengthSquared = 0.0;
+                for (std::size_t axis = 0; axis < sourceRotationAxisOrigin_.size(); ++axis) {
+                    sourceRotationAxisOrigin_[axis] = ruinPosition[axis];
+                    sourceRotationAxisDirection_[axis] = endgamePosition[axis] - ruinPosition[axis];
+                    lengthSquared += sourceRotationAxisDirection_[axis] * sourceRotationAxisDirection_[axis];
+                }
+                if (lengthSquared > 0.0) {
+                    const double inverseLength = 1.0 / std::sqrt(lengthSquared);
+                    for (auto &component : sourceRotationAxisDirection_) component *= inverseLength;
+                    rotateSourceSystem_ = true;
+                }
+            }
+        }
+    }
+
+    bool hasPoint = false;
+    double minX = 0.0, maxX = 0.0, minY = 0.0, maxY = 0.0;
+    for (const auto &location : worldMap_->locations) {
+        if (location.systemId != *currentSystemId_ || !isSystemMapLocation(location.kind)
+            || !sourcePoint(location)) continue;
+        const auto point = mapPoint(location);
+        if (!hasPoint) {
+            minX = maxX = point.x();
+            minY = maxY = point.y();
+            hasPoint = true;
+        } else {
+            minX = std::min(minX, point.x()); maxX = std::max(maxX, point.x());
+            minY = std::min(minY, point.y()); maxY = std::max(maxY, point.y());
+        }
+    }
+    if (hasPoint) {
+        sourcePositionBounds_ = QRectF(QPointF(minX, minY), QPointF(maxX, maxY));
+        hasSourcePositions_ = true;
+    }
+}
+
+bool PyroMapWidget::showingSourceSystem() const
+{
+    return worldMap_ && currentSystemId_ && hasSourcePositions_;
 }
 
 QPointF PyroMapWidget::toMapPosition(const QPointF &screenPosition) const
@@ -346,11 +561,13 @@ void PyroMapWidget::paintEvent(QPaintEvent *event)
     painter.save();
     painter.translate(center);
     painter.scale(zoom_, zoom_);
-    painter.setPen(QPen(QColor{255, 255, 255, 15}, 1.0));
-    for (int ring = 0; ring < 4; ++ring) {
-        const double diameter = 180.0 + ring * 155.0;
-        painter.drawEllipse(QRectF(-diameter * 1.1, -diameter * 0.58,
-                                   diameter * 2.2, diameter * 1.16));
+    if (!showingSourceSystem()) {
+        painter.setPen(QPen(QColor{255, 255, 255, 15}, 1.0));
+        for (int ring = 0; ring < 4; ++ring) {
+            const double diameter = 180.0 + ring * 155.0;
+            painter.drawEllipse(QRectF(-diameter * 1.1, -diameter * 0.58,
+                                       diameter * 2.2, diameter * 1.16));
+        }
     }
 
     painter.setPen(Qt::NoPen);
@@ -367,20 +584,221 @@ void PyroMapWidget::paintEvent(QPaintEvent *event)
 
     painter.setPen(QColor{"#8fa6b8"});
     painter.setFont(QFont(font().family(), 9, QFont::DemiBold));
+    QString systemName = QStringLiteral("PYRO SYSTEM");
+    if (worldMap_ && currentSystemId_) {
+        const auto system = std::find_if(worldMap_->systems.begin(), worldMap_->systems.end(),
+            [this](const auto &candidate) { return candidate.id == *currentSystemId_; });
+        if (system != worldMap_->systems.end()) systemName = QString::fromStdString(system->name).toUpper();
+    }
     painter.drawText(rect().adjusted(18, 12, -18, -12),
                      Qt::AlignLeft | Qt::AlignTop,
                      stationEditingEnabled_
                          ? tr("POSITION EDITOR ENABLED  ·  DRAG STATIONS, THEN SAVE LAYOUT")
-                         : (routePlan_ ? tr("%1  ·  DISTANCES USE STORED Gm VALUES").arg(routePlanLabel_)
-                                        : tr("PYRO SYSTEM  ·  COORDINATES ARE FOR DISPLAY ONLY")));
+                         : (routePlan_ ? tr("%1  ·  %2").arg(routePlanLabel_, systemName)
+                                        : tr("%1  ·  POSITIONS ARE DISPLAY-ONLY").arg(systemName)));
 
+    if (showingSourceSystem()) {
+        drawSourceSystem(painter);
+    } else {
+        drawRoutePlan(painter);
+        drawStations(painter);
+    }
+}
+
+void PyroMapWidget::drawSourceSystem(QPainter &painter) const
+{
+    if (!worldMap_ || !currentSystemId_ || !hasSourcePositions_) return;
+    std::map<pyro::core::EntityId, const pyro::core::WorldLocation *> locationsById;
+    std::vector<const pyro::core::WorldLocation *> locations;
+    const pyro::core::WorldLocation *star = nullptr;
+    for (const auto &location : worldMap_->locations) {
+        if (location.systemId != *currentSystemId_ || !isSystemMapLocation(location.kind)
+            || !sourcePoint(location)) continue;
+        locations.push_back(&location);
+        locationsById.emplace(location.id, &location);
+        if (location.kind == pyro::core::WorldLocationKind::Star && star == nullptr) star = &location;
+    }
+    if (locations.empty()) return;
+
+    const QPointF fallbackCenter = rect().center() + panOffset_;
+    const QPointF starPoint = star ? toScreen(*star) : fallbackCenter;
+    const QPointF starSource = star && sourcePoint(*star)
+        ? mapPoint(*star) : mapPoint(*locations.front());
+    const double spanX = std::max(1.0, sourcePositionBounds_.width());
+    const double spanY = std::max(1.0, sourcePositionBounds_.height());
+    const double worldExtent = std::max(spanX, spanY);
+    const double displayScale = std::min((width() - 96.0) / spanX,
+                                         (height() - 96.0) / spanY) * zoom_;
+
+    struct OrbitRing {
+        pyro::core::EntityId centerId;
+        QPointF center;
+        double radius = 0.0;
+        bool station = false;
+    };
+    std::vector<OrbitRing> rings;
+    const auto parentCenterFor = [&](const pyro::core::WorldLocation &location) {
+        const auto parent = location.parentLocationId
+            ? locationsById.find(*location.parentLocationId) : locationsById.end();
+        if (parent != locationsById.end()
+            && (parent->second->kind == pyro::core::WorldLocationKind::Planet
+                || parent->second->kind == pyro::core::WorldLocationKind::Moon
+                || parent->second->kind == pyro::core::WorldLocationKind::Star)) {
+            return parent->second;
+        }
+        return star;
+    };
+    constexpr double MoonDetailZoomThreshold = 20.0;
+    constexpr double MoonParentFocusRadiusRatio = 0.14;
+    const auto moonDetailActive = [&](const pyro::core::WorldLocation &moon) {
+        if (moon.kind != pyro::core::WorldLocationKind::Moon
+            || zoom_ < MoonDetailZoomThreshold || !moon.parentLocationId) return false;
+        const auto parent = locationsById.find(*moon.parentLocationId);
+        if (parent == locationsById.end()
+            || (parent->second->kind != pyro::core::WorldLocationKind::Planet
+                && parent->second->kind != pyro::core::WorldLocationKind::Moon)) return false;
+        const double focusRadius = std::min(width(), height()) * MoonParentFocusRadiusRatio;
+        return QLineF(toScreen(*parent->second), rect().center()).length() <= focusRadius;
+    };
+    for (const auto *location : locations) {
+        if (location->kind != pyro::core::WorldLocationKind::Planet
+            && location->kind != pyro::core::WorldLocationKind::Moon) continue;
+        if (location->kind == pyro::core::WorldLocationKind::Moon && !moonDetailActive(*location)) continue;
+        const auto *center = parentCenterFor(*location);
+        const QPointF centerPosition = center && sourcePoint(*center) ? mapPoint(*center) : starSource;
+        const double radius = QLineF(centerPosition, mapPoint(*location)).length();
+        if (radius > worldExtent * 0.001) {
+            rings.push_back({center ? center->id : QStringLiteral("system-center").toStdString(),
+                center ? toScreen(*center) : starPoint, radius, false});
+        }
+    }
+
+    constexpr double StationOrbitRingSeparationRatio = 0.035;
+    std::set<std::pair<pyro::core::EntityId, long long>> emittedStationRings;
+    for (const auto *location : locations) {
+        if (!isStationKind(location->kind)) continue;
+        const auto *center = parentCenterFor(*location);
+        const QPointF centerPosition = center && sourcePoint(*center) ? mapPoint(*center) : starSource;
+        const double radius = QLineF(centerPosition, mapPoint(*location)).length();
+        const pyro::core::EntityId centerId = center ? center->id
+            : QStringLiteral("system-center").toStdString();
+        const bool nearExisting = std::any_of(rings.begin(), rings.end(),
+            [&](const OrbitRing &ring) {
+                return ring.centerId == centerId
+                    && std::abs(ring.radius - radius) <= worldExtent * StationOrbitRingSeparationRatio;
+            });
+        const auto radiusKey = static_cast<long long>(std::llround(radius / std::max(1.0, worldExtent * 0.01)));
+        if (!nearExisting && emittedStationRings.emplace(centerId, radiusKey).second) {
+            rings.push_back({centerId, center ? toScreen(*center) : starPoint, radius, true});
+        }
+    }
+
+    painter.save();
+    for (const auto &ring : rings) {
+        const double radiusPx = ring.radius * displayScale;
+        if (radiusPx < 10.0 || radiusPx > std::max(width(), height()) * 2.0) continue;
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(ring.station ? QColor{176, 202, 217, 22} : QColor{177, 210, 230, 42},
+                            ring.station ? 1.0 : 1.2, Qt::SolidLine));
+        painter.drawEllipse(ring.center, radiusPx, radiusPx);
+    }
+    painter.restore();
+
+    // Keep active Pyro route lines below the imported markers and labels.
     drawRoutePlan(painter);
-    drawStations(painter);
+
+    std::stable_sort(locations.begin(), locations.end(), [](const auto *left, const auto *right) {
+        const auto rank = [](pyro::core::WorldLocationKind kind) {
+            if (isStationKind(kind) || kind == pyro::core::WorldLocationKind::Planet) return 0;
+            if (kind == pyro::core::WorldLocationKind::Star) return 1;
+            if (kind == pyro::core::WorldLocationKind::Moon) return 2;
+            if (kind == pyro::core::WorldLocationKind::JumpPoint) return 3;
+            return 4;
+        };
+        return rank(left->kind) < rank(right->kind);
+    });
+    std::vector<QRectF> occupiedLabels;
+    for (const auto *location : locations) {
+        using pyro::core::WorldLocationKind;
+        if (location->kind == WorldLocationKind::Moon && !moonDetailActive(*location)) continue;
+        const bool celestial = location->kind == WorldLocationKind::Star
+            || location->kind == WorldLocationKind::Planet
+            || location->kind == WorldLocationKind::Moon
+            || location->kind == WorldLocationKind::AsteroidBelt;
+        const bool station = isStationKind(location->kind);
+        const bool endpoint = location->kind == WorldLocationKind::JumpPoint;
+        if (!celestial && !station && !endpoint) continue;
+
+        const QPointF position = toScreen(*location);
+        const double radius = location->kind == WorldLocationKind::Star ? 10.0
+            : location->kind == WorldLocationKind::Planet ? 7.0
+            : location->kind == WorldLocationKind::Moon ? 5.0
+            : station ? 5.0 : endpoint ? 5.5 : 3.0;
+        const QColor dotColor = location->kind == WorldLocationKind::Star ? QColor{"#ffd582"}
+            : endpoint ? QColor{"#ffbd68"}
+            : station ? QColor{"#75dafa"} : QColor{"#9ec9e0"};
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor{94, 210, 255, 35});
+        painter.drawEllipse(position, radius + 7.0, radius + 7.0);
+        painter.setBrush(dotColor);
+        painter.drawEllipse(position, radius, radius);
+
+        const QString label = QString::fromStdString(location->name);
+        const QFont labelFont(font().family(), celestial || station ? 9 : 8,
+                              location->kind == WorldLocationKind::Star
+                                  ? QFont::Bold : QFont::Medium);
+        painter.setFont(labelFont);
+        const QFontMetricsF metrics(labelFont);
+        const double labelWidth = std::min(280.0, metrics.horizontalAdvance(label) + 2.0);
+        const double labelHeight = metrics.height() + 2.0;
+        const double baseOffset = radius + 7.0;
+        const std::array<QPointF, 8> directions{
+            QPointF{1.0, -0.5}, QPointF{1.0, 0.5}, QPointF{-1.0, -0.5}, QPointF{-1.0, 0.5},
+            QPointF{0.0, -1.0}, QPointF{0.0, 1.0}, QPointF{1.0, 0.0}, QPointF{-1.0, 0.0}};
+        QRectF labelRect;
+        bool placed = false;
+        for (int ring = 0; ring < 10 && !placed; ++ring) {
+            const double offset = baseOffset + ring * (labelHeight + 4.0);
+            for (const auto &direction : directions) {
+                double x = position.x() + direction.x() * offset;
+                double y = position.y() + direction.y() * offset - labelHeight / 2.0;
+                if (direction.x() < -0.1) x -= labelWidth;
+                if (std::abs(direction.x()) < 0.1) x -= labelWidth / 2.0;
+                x = std::clamp(x, rect().left() + 4.0,
+                               std::max(rect().left() + 4.0, rect().right() - labelWidth - 4.0));
+                y = std::clamp(y, rect().top() + 4.0,
+                               std::max(rect().top() + 4.0, rect().bottom() - labelHeight - 4.0));
+                const QRectF candidate(x, y, labelWidth, labelHeight);
+                const bool collides = std::any_of(occupiedLabels.cbegin(), occupiedLabels.cend(),
+                    [&candidate](const QRectF &occupied) {
+                        return candidate.adjusted(-2.0, -1.0, 2.0, 1.0).intersects(occupied);
+                    });
+                if (!collides) {
+                    labelRect = candidate;
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        if (placed) {
+            occupiedLabels.push_back(labelRect.adjusted(-2.0, -1.0, 2.0, 1.0));
+            painter.setPen(QColor{"#e0e9ef"});
+            painter.drawText(labelRect, Qt::AlignCenter, label);
+        }
+    }
 }
 
 void PyroMapWidget::drawRoutePlan(QPainter &painter) const
 {
-    if (!routePlan_) {
+    if (!routePlan_ || (showingSourceSystem() && !currentSystemId_.value_or("").empty()
+        && [&] {
+            const auto system = std::find_if(worldMap_->systems.begin(), worldMap_->systems.end(),
+                [this](const auto &candidate) { return candidate.id == *currentSystemId_; });
+            if (system == worldMap_->systems.end()) return false;
+            QString name = QString::fromStdString(system->name).trimmed().toCaseFolded();
+            if (name.endsWith(QStringLiteral(" system"))) name.chop(7);
+            return name != QStringLiteral("pyro");
+        }())) {
         return;
     }
 
@@ -589,7 +1007,11 @@ void PyroMapWidget::mouseReleaseEvent(QMouseEvent *event)
 void PyroMapWidget::wheelEvent(QWheelEvent *event)
 {
     const double zoomStep = event->angleDelta().y() > 0 ? 1.15 : (1.0 / 1.15);
-    zoom_ = std::clamp(zoom_ * zoomStep, 0.45, 5.0);
+    const double newZoom = std::clamp(zoom_ * zoomStep, 0.45, 50.0);
+    const double zoomRatio = newZoom / zoom_;
+    const QPointF cursorFromCenter = event->position() - rect().center();
+    panOffset_ = panOffset_ * zoomRatio + cursorFromCenter * (1.0 - zoomRatio);
+    zoom_ = newZoom;
     positionStationCountEditor();
     update();
     event->accept();

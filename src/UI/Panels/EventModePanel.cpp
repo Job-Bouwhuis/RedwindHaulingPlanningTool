@@ -527,6 +527,13 @@ void EventModePanel::optimizeAssignments()
         });
     QString summary = tr("%1 teams · %2 pickups · %3 shared dropoff location(s)")
         .arg(event_.teams.size()).arg(pickups).arg(dropoffs);
+    summary += tr(" · Jumpgates: %1").arg(result_->routePlan.jumpgateCount);
+    if (!result_->routePlan.jumpgateCountComplete) {
+        summary += tr(" (count incomplete: cross-system connection unmapped)");
+    }
+    if (!result_->routePlan.distanceComplete) {
+        summary += tr(" · Distance total incomplete: one or more legs have no sourced Gm value");
+    }
     std::size_t activeTeamsWithWork = 0;
     for (const auto &[teamId, state] : result_->round.teams) {
         (void)teamId;
