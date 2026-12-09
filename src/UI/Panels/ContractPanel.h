@@ -22,6 +22,7 @@ public:
     [[nodiscard]] int estimatedBoxesPerContract() const noexcept;
 
 public slots:
+    void resetCounts();
     void selectStation(const QString &stationId);
     void setStationCounts(const QString &stationId, int pickupCount, int dropoffCount);
 

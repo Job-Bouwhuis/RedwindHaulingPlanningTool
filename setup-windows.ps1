@@ -1,5 +1,5 @@
 param(
-    [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'Programs\RedwindHaulingPlanner'),
+    [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'Programs\RedwindContractPlanner'),
     [string]$QtVersion = '6.8.0'
 )
 
@@ -84,7 +84,7 @@ try {
     }
     if (-not $pythonLauncher) { throw 'The Python launcher could not be found after installation.' }
 
-    $supportRoot = Join-Path $env:LOCALAPPDATA 'RedwindHaulingPlanner\BuildTools'
+    $supportRoot = Join-Path $env:LOCALAPPDATA 'RedwindContractPlanner\BuildTools'
     $qtSdkRoot = Join-Path $supportRoot 'Qt'
     $qtRoot = Join-Path $qtSdkRoot "$QtVersion\msvc2022_64"
     $buildDirectory = Join-Path $supportRoot "build-$QtVersion"
@@ -103,9 +103,9 @@ try {
         throw "Qt was not found at $qtRoot. Check that Qt $QtVersion is available for the MSVC 2022 64-bit kit."
     }
 
-    $runningApp = Get-Process -Name 'pyro_logistics_planner' -ErrorAction SilentlyContinue
+    $runningApp = Get-Process -Name 'redwind_contract_planner' -ErrorAction SilentlyContinue
     if ($runningApp) {
-        throw 'Close Redwind Hauling Planner before installing an update, then run this script again.'
+        throw 'Close Redwind Contract Planner before installing an update, then run this script again.'
     }
     if (Test-Path $InstallDirectory) {
         Remove-Item -LiteralPath $InstallDirectory -Recurse -Force
@@ -122,13 +122,13 @@ try {
 
     Invoke-Native -FilePath $cmake.Source -Arguments @(
         '--build', $buildDirectory, '--config', 'Release', '--parallel'
-    ) -Description 'Building Redwind Hauling Planner'
+    ) -Description 'Building Redwind Contract Planner'
 
     Invoke-Native -FilePath $cmake.Source -Arguments @(
         '--install', $buildDirectory, '--config', 'Release', '--prefix', $InstallDirectory
     ) -Description 'Installing the application files'
 
-    $application = Join-Path $InstallDirectory 'bin\pyro_logistics_planner.exe'
+    $application = Join-Path $InstallDirectory 'bin\redwind_contract_planner.exe'
     $deployQt = Join-Path $qtRoot 'bin\windeployqt.exe'
     if (-not (Test-Path $application)) { throw "The application executable was not installed at $application." }
     if (-not (Test-Path $deployQt)) { throw "Qt's windeployqt utility was not found at $deployQt." }
@@ -138,17 +138,17 @@ try {
 
     $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
     New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
-    $shortcutPath = Join-Path $startMenu 'Redwind Hauling Planner.lnk'
+    $shortcutPath = Join-Path $startMenu 'Redwind Contract Planner.lnk'
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
     $shortcut.TargetPath = $application
     $shortcut.WorkingDirectory = Split-Path -Parent $application
-    $shortcut.Description = 'Redwind Hauling Planner'
+    $shortcut.Description = 'Redwind Contract Planner'
     $shortcut.Save()
 
     Write-Host "`nInstallation complete." -ForegroundColor Green
     Write-Host "Application: $application"
-    Write-Host "Start Menu: Redwind Hauling Planner"
+    Write-Host "Start Menu: Redwind Contract Planner"
     Write-Host 'The Qt and build-tool cache is kept under LocalAppData so future rebuilds can reuse it.'
     $launchNow = Read-Host 'Launch the app now? [Y/n]'
     if ($launchNow -notmatch '^(n|no)$') {

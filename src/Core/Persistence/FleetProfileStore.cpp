@@ -60,6 +60,8 @@ QJsonObject toJson(const Fleet &fleet)
             {QStringLiteral("id"), fromUtf8(ship.id)},
             {QStringLiteral("name"), fromUtf8(ship.name)},
             {QStringLiteral("containerCapacity"), ship.containerCapacity},
+            {QStringLiteral("prefabId"), fromUtf8(ship.prefabId)},
+            {QStringLiteral("travelSpeed100kKmPerSec"), ship.travelSpeed100kKmPerSec},
         });
     }
 
@@ -75,6 +77,8 @@ QJsonObject toJson(const Fleet &fleet)
             {QStringLiteral("id"), fromUtf8(ship.id)},
             {QStringLiteral("name"), fromUtf8(ship.name)},
             {QStringLiteral("containerCapacity"), ship.containerCapacity},
+            {QStringLiteral("prefabId"), fromUtf8(ship.prefabId)},
+            {QStringLiteral("travelSpeed100kKmPerSec"), ship.travelSpeed100kKmPerSec},
         });
     }
     return object;
@@ -152,6 +156,9 @@ std::optional<Fleet> fromJson(const QByteArray &contents, QString &error)
             return std::nullopt;
         }
         ship.containerCapacity = static_cast<int>(capacity);
+        ship.prefabId = toUtf8(shipObject.value(QStringLiteral("prefabId")).toString());
+        const auto speedValue = shipObject.value(QStringLiteral("travelSpeed100kKmPerSec"));
+        ship.travelSpeed100kKmPerSec = speedValue.isDouble() ? speedValue.toDouble() : 0.0;
         fleet.ships.push_back(std::move(ship));
     }
 
@@ -180,6 +187,9 @@ std::optional<Fleet> fromJson(const QByteArray &contents, QString &error)
             return std::nullopt;
         }
         ship.containerCapacity = static_cast<int>(capacity);
+        ship.prefabId = toUtf8(shipObject.value(QStringLiteral("prefabId")).toString());
+        const auto speedValue = shipObject.value(QStringLiteral("travelSpeed100kKmPerSec"));
+        ship.travelSpeed100kKmPerSec = speedValue.isDouble() ? speedValue.toDouble() : 0.0;
         fleet.quickAddShipTemplate = std::move(ship);
     }
 
@@ -326,8 +336,18 @@ std::vector<FleetProfileSummary> FleetProfileStore::list(
 
 QString FleetProfileStore::defaultDirectoryPath()
 {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation))
+    const QString currentPath = QDir(
+        QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation))
         .filePath(QStringLiteral("fleet-profiles"));
+    if (QDir(currentPath).exists()) {
+        return currentPath;
+    }
+
+    // Keep using existing profile data after the product name change.
+    const QString legacyPath = QDir(
+        QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
+        .filePath(QStringLiteral("Redwind Hauling/Pyro Logistics Planner/fleet-profiles"));
+    return QDir(legacyPath).exists() ? legacyPath : currentPath;
 }
 
 QString FleetProfileStore::filePathForId(const EntityId &profileId) const

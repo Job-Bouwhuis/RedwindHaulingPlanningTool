@@ -145,14 +145,83 @@ std::optional<EntityId> teamStart(const Team &team, const TeamRoundState &state)
     return state.currentStationId ? state.currentStationId : team.startingStationId;
 }
 
-double teamRouteCost(const Team &team,
-                     const TeamRoundState &state,
-                     const std::vector<EventTask> &tasks,
-                     const DistanceMatrix &distances,
-                     const ContractSet &dropoffs)
+const Ship *shipForTeam(const Event &event, const Team &team)
 {
-    const auto cost = routeDistance(teamStart(team, state), stationOrder(tasks), distances, dropoffs);
-    return cost.value_or(std::numeric_limits<double>::infinity());
+    if (team.shipIds.empty()) return nullptr;
+    const auto ship = std::find_if(event.ships.begin(), event.ships.end(), [&](const Ship &candidate) {
+        return candidate.id == team.shipIds.front();
+    });
+    return ship == event.ships.end() ? nullptr : &*ship;
+}
+
+std::optional<double> estimatedReturnMinutes(const Event &event,
+                                             const Team &team,
+                                             const TeamRoundState &state,
+                                             const std::vector<EventTask> &tasks,
+                                             const DistanceMatrix &distances,
+                                             const ContractSet &dropoffs)
+{
+    const auto activeStops = stationOrder(tasks);
+    if (activeStops.empty()) return 0.0;
+    const auto *ship = shipForTeam(event, team);
+    if (ship == nullptr || ship->travelSpeed100kKmPerSec <= 0.0) return std::nullopt;
+    const auto distance = routeDistance(teamStart(team, state), activeStops, distances, dropoffs);
+    if (!distance) return std::nullopt;
+    const bool hasDropoff = std::any_of(dropoffs.countsByStation.begin(), dropoffs.countsByStation.end(),
+        [&](const auto &entry) { return entry.second > 0 && distances.containsStationId(entry.first); });
+    const double flightMinutes = *distance / (4.5 * ship->travelSpeed100kKmPerSec);
+    const double stopCount = static_cast<double>(activeStops.size() + (hasDropoff ? 1 : 0));
+    return flightMinutes + team.stopoverBiasMinutes * stopCount;
+}
+
+std::pair<double, double> assignmentBalanceCost(
+    const Event &event,
+    const std::vector<const Team *> &activeTeams,
+    const std::map<EntityId, std::vector<EventTask>> &assignments,
+    const EventRound &round,
+    const DistanceMatrix &distances,
+    const ContractSet &dropoffs,
+    bool useEstimatedMinutes,
+    bool includeIdleTeams)
+{
+    std::vector<double> routeCosts;
+    routeCosts.reserve(activeTeams.size());
+    double total = 0.0;
+    for (const auto *team : activeTeams) {
+        const auto tasksPosition = assignments.find(team->id);
+        const bool hasTasks = tasksPosition != assignments.end()
+            && !stationOrder(tasksPosition->second).empty();
+        if (!hasTasks) {
+            if (includeIdleTeams) routeCosts.push_back(0.0);
+            continue;
+        }
+        const auto statePosition = round.teams.find(team->id);
+        const TeamRoundState emptyState;
+        const auto &state = statePosition == round.teams.end() ? emptyState : statePosition->second;
+        double cost = std::numeric_limits<double>::infinity();
+        if (useEstimatedMinutes) {
+            const auto estimated = estimatedReturnMinutes(event, *team, state,
+                tasksPosition->second, distances, dropoffs);
+            if (estimated) cost = *estimated;
+        } else {
+            const auto distance = routeDistance(teamStart(*team, state),
+                stationOrder(tasksPosition->second), distances, dropoffs);
+            if (distance) cost = *distance;
+        }
+        if (!std::isfinite(cost)) {
+            return {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+        }
+        routeCosts.push_back(cost);
+        total += cost;
+    }
+    if (routeCosts.empty()) return {0.0, 0.0};
+    const double mean = total / static_cast<double>(routeCosts.size());
+    double variance = 0.0;
+    for (const double cost : routeCosts) {
+        const double difference = cost - mean;
+        variance += difference * difference;
+    }
+    return {variance, total};
 }
 
 void optimizeFleetAssignments(const Event &event,
@@ -181,6 +250,12 @@ void optimizeFleetAssignments(const Event &event,
     };
     for (const auto *team : activeTeams) assignments[team->id] = improveTeam(*team, assignments[team->id]);
 
+    const bool allSpeedsSpecified = std::all_of(activeTeams.begin(), activeTeams.end(), [&](const Team *team) {
+        const auto *ship = shipForTeam(event, *team);
+        return ship != nullptr && ship->travelSpeed100kKmPerSec > 0.0;
+    });
+    const bool includeIdleTeams = totalAssignedStations >= activeTeams.size();
+
     struct Improvement {
         bool found = false;
         const Team *firstTeam = nullptr;
@@ -189,7 +264,8 @@ void optimizeFleetAssignments(const Event &event,
         std::vector<EventTask> secondTasks;
         EntityId firstStation;
         EntityId secondStation;
-        double newCombinedCost = std::numeric_limits<double>::infinity();
+        double newBalanceCost = std::numeric_limits<double>::infinity();
+        double newTotalCost = std::numeric_limits<double>::infinity();
     };
 
     constexpr double Tolerance = 1e-8;
@@ -202,30 +278,31 @@ void optimizeFleetAssignments(const Event &event,
                             std::vector<EventTask> secondTasks,
                             const EntityId &firstStation,
                             const EntityId &secondStation) {
-            const auto firstState = round.teams.find(firstTeam.id);
-            const auto secondState = round.teams.find(secondTeam.id);
-            const TeamRoundState emptyState;
-            const auto &firstTeamState = firstState == round.teams.end() ? emptyState : firstState->second;
-            const auto &secondTeamState = secondState == round.teams.end() ? emptyState : secondState->second;
-            const double firstCost = teamRouteCost(firstTeam, firstTeamState, firstTasks,
-                                                   distances, round.dropoffAvailability);
-            const double secondCost = teamRouteCost(secondTeam, secondTeamState, secondTasks,
-                                                    distances, round.dropoffAvailability);
-            const double combined = firstCost + secondCost;
-            const double oldCombined = teamRouteCost(firstTeam, firstTeamState, assignments[firstTeam.id],
-                                                     distances, round.dropoffAvailability)
-                + teamRouteCost(secondTeam, secondTeamState, assignments[secondTeam.id],
-                                distances, round.dropoffAvailability);
-            if (combined + Tolerance >= oldCombined) return;
-            bool choose = !best.found || combined < best.newCombinedCost - Tolerance;
-            if (best.found && std::abs(combined - best.newCombinedCost) <= Tolerance) {
+            auto candidateAssignments = assignments;
+            candidateAssignments[firstTeam.id] = firstTasks;
+            candidateAssignments[secondTeam.id] = secondTasks;
+            const auto candidateCost = assignmentBalanceCost(event, activeTeams, candidateAssignments,
+                round, distances, round.dropoffAvailability, allSpeedsSpecified, includeIdleTeams);
+            const auto oldCost = assignmentBalanceCost(event, activeTeams, assignments,
+                round, distances, round.dropoffAvailability, allSpeedsSpecified, includeIdleTeams);
+            const bool improves = candidateCost.first + Tolerance < oldCost.first
+                || (std::abs(candidateCost.first - oldCost.first) <= Tolerance
+                    && candidateCost.second + Tolerance < oldCost.second);
+            if (!improves) return;
+            bool choose = !best.found
+                || candidateCost.first < best.newBalanceCost - Tolerance
+                || (std::abs(candidateCost.first - best.newBalanceCost) <= Tolerance
+                    && candidateCost.second < best.newTotalCost - Tolerance);
+            if (best.found && std::abs(candidateCost.first - best.newBalanceCost) <= Tolerance
+                && std::abs(candidateCost.second - best.newTotalCost) <= Tolerance) {
                 choose = std::tie(firstTeam.id, secondTeam.id, firstStation, secondStation)
                     < std::tie(best.firstTeam->id, best.secondTeam->id,
                                best.firstStation, best.secondStation);
             }
             if (choose) {
                 best = {true, &firstTeam, &secondTeam, std::move(firstTasks),
-                        std::move(secondTasks), firstStation, secondStation, combined};
+                        std::move(secondTasks), firstStation, secondStation,
+                        candidateCost.first, candidateCost.second};
             }
         };
 
@@ -629,6 +706,13 @@ EventOptimizationResult EventOptimizer::refresh(
         }());
         if (distance.totalGm) {
             result.teamDistancesGm[team.id] = *distance.totalGm;
+            if (const auto *ship = shipForTeam(event, team);
+                ship != nullptr && ship->travelSpeed100kKmPerSec > 0.0) {
+                const double flightMinutes = *distance.totalGm
+                    / (4.5 * ship->travelSpeed100kKmPerSec);
+                result.teamEstimatedReturnMinutes[team.id] = flightMinutes
+                    + team.stopoverBiasMinutes * static_cast<double>(stops.size());
+            }
         }
         // The first team vessel represents this team's shared route on the map.
         result.routePlan.shipRoutes.push_back({team.shipIds.front(), Route{start, std::move(stops)}});

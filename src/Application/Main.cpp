@@ -5,7 +5,7 @@
 int main(int argc, char *argv[])
 {
     QApplication application(argc, argv);
-    QApplication::setApplicationName("Pyro Logistics Planner");
+    QApplication::setApplicationName("Redwind Contract Planner");
     QApplication::setOrganizationName("Redwind Hauling");
 
     MainWindow window;

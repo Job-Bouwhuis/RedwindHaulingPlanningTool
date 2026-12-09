@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(PyroLogisticsPlanner
+project(RedwindContractPlanner
     VERSION 0.1.0
-    DESCRIPTION "Offline hauling route planner for Star Citizen's Pyro system"
+    DESCRIPTION "Offline contract planner for Redwind hauling routes"
     LANGUAGES CXX
 )
 
@@ -29,6 +29,7 @@ add_executable(pyro_logistics_planner WIN32
     src/Application/Main.cpp
     src/Application/MainWindow.cpp
     src/Application/MainWindow.h
+    resources.qrc
     src/UI/Panels/CasualModePanel.cpp
     src/UI/Panels/CasualModePanel.h
     src/UI/Panels/ContractPanel.cpp
@@ -40,6 +41,7 @@ add_executable(pyro_logistics_planner WIN32
     src/UI/Map/PyroMapWidget.cpp
     src/UI/Map/PyroMapWidget.h
 )
+set_target_properties(pyro_logistics_planner PROPERTIES OUTPUT_NAME redwind_contract_planner)
 
 target_link_libraries(pyro_logistics_planner PRIVATE Qt6::Widgets)
 target_include_directories(pyro_logistics_planner PRIVATE src)
@@ -59,6 +61,8 @@ target_include_directories(pyro_core PUBLIC src)
 add_library(pyro_persistence
     src/Core/Persistence/FleetProfileStore.cpp
     src/Core/Persistence/FleetProfileStore.h
+    src/Core/Persistence/ShipPrefabStore.cpp
+    src/Core/Persistence/ShipPrefabStore.h
 )
 target_link_libraries(pyro_persistence PUBLIC pyro_core Qt6::Core)
 target_include_directories(pyro_persistence PUBLIC src)
@@ -92,12 +96,16 @@ install(TARGETS pyro_logistics_planner
 )
 if(UNIX AND NOT APPLE)
     configure_file(
-        packaging/linux/pyro-logistics-planner.desktop.in
-        "${CMAKE_CURRENT_BINARY_DIR}/pyro-logistics-planner.desktop"
+        packaging/linux/redwind-contract-planner.desktop.in
+        "${CMAKE_CURRENT_BINARY_DIR}/redwind-contract-planner.desktop"
         @ONLY
     )
-    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/pyro-logistics-planner.desktop"
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/redwind-contract-planner.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+    )
+    install(FILES assets/redwindLinehaulLogo.png
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/pixmaps"
+        RENAME redwind-contract-planner.png
     )
 endif()
 

@@ -22,6 +22,9 @@ struct Ship {
     EntityId id;
     std::string name;
     int containerCapacity = 1;
+    EntityId prefabId;
+    // Cruise average in units of 100,000 km/s; zero means unspecified.
+    double travelSpeed100kKmPerSec = 0.0;
 
     [[nodiscard]] std::int64_t totalCapacityScu() const noexcept
     {
@@ -68,6 +71,8 @@ struct Team {
     std::vector<EntityId> shipIds;
     std::optional<EntityId> startingStationId;
     int maxStationsPerRound = 1;
+    std::string leadName;
+    double stopoverBiasMinutes = 0.0;
 };
 
 enum class TeamProgressState {

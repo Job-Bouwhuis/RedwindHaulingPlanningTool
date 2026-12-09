@@ -196,3 +196,8 @@ void ContractPanel::resetAll()
     updateTotal();
     emit contractCountsChanged();
 }
+
+void ContractPanel::resetCounts()
+{
+    resetAll();
+}

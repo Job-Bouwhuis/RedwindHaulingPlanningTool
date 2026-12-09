@@ -2,10 +2,12 @@
 
 #include "Core/Models/Models.h"
 #include "Core/Persistence/FleetProfileStore.h"
+#include "Core/Persistence/ShipPrefabStore.h"
 
 #include <QWidget>
 
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -32,6 +34,8 @@ private:
     void duplicateFleet();
     void deleteCurrentProfile();
     void addShip();
+    void addShipFromPrefab();
+    void saveSelectedShipAsPrefab();
     void showQuickAddDialog();
     void saveSelectedShipAsQuickAdd();
     void quickAddSavedShip();
@@ -39,10 +43,12 @@ private:
     void removeSelectedShip();
     void moveSelectedShip(int offset);
     void updateShipCapacity(int row, int capacity);
+    void updateShipTravelSpeed(int row, double speed);
     void updateShipName(int row, const QString &name);
     void showStatus(const QString &message, bool isError = false);
 
     pyro::core::FleetProfileStore profileStore_;
+    pyro::core::ShipPrefabStore prefabStore_;
     pyro::core::Fleet activeFleet_;
     bool dirty_ = false;
     bool activeFleetIsSaved_ = false;

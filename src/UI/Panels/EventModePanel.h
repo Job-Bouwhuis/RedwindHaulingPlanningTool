@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Core/Models/Models.h"
-#include "Core/Persistence/FleetProfileStore.h"
+#include "Core/Persistence/ShipPrefabStore.h"
 #include "Core/Routing/EventOptimizer.h"
 
 #include <QWidget>
@@ -16,6 +16,8 @@ class QListWidgetItem;
 class QPushButton;
 class QSpinBox;
 class QTimer;
+class QTableWidget;
+class QLineEdit;
 class ContractPanel;
 class PyroMapWidget;
 
@@ -34,7 +36,13 @@ public slots:
     void contractsChanged();
 
 private:
-    void loadSelectedFleet();
+    void rebuildTeamsFromTable();
+    void appendTeamRow(const QString &lead = {}, const QString &owner = {},
+                       const QString &prefabId = {}, double stopoverBiasMinutes = 0.0);
+    void refreshSavedEvents();
+    void saveEventProfile();
+    void loadEventProfile();
+    void deleteEventProfile();
     void scheduleOptimization();
     void optimizeAssignments();
     void previewExport();
@@ -47,16 +55,17 @@ private:
 
     ContractPanel *contractPanel_ = nullptr;
     PyroMapWidget *mapWidget_ = nullptr;
-    pyro::core::FleetProfileStore profileStore_;
+    pyro::core::ShipPrefabStore prefabStore_;
     pyro::core::EventOptimizer optimizer_;
-    std::optional<pyro::core::Fleet> selectedFleet_;
     pyro::core::Event event_;
     std::optional<pyro::core::EventRound> round_;
     std::optional<pyro::core::EventOptimizationResult> result_;
     QTimer *optimizationTimer_ = nullptr;
     bool loadingTasks_ = false;
 
-    QComboBox *profileSelector_ = nullptr;
+    QTableWidget *teamConfigTable_ = nullptr;
+    QLineEdit *eventName_ = nullptr;
+    QComboBox *savedEventSelector_ = nullptr;
     QCheckBox *automaticStarts_ = nullptr;
     QComboBox *startingStation_ = nullptr;
     QSpinBox *stationLimit_ = nullptr;

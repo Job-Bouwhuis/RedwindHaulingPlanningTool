@@ -1,0 +1,19 @@
+Possible enhancements:
+    multisystem, so multi system contracts can be possible
+        this would need to expand with on planet dropoff locations
+        calculate a jumpgate as x Gm (science has to be done to get a number)
+
+    Utilize the github repo to extract exact starmap coordinates and mission information https://github.com/StarCitizenWiki/scunpacked-data/
+        extract the relevant starmap, ship, and hauling contract information (only haul only contracts)
+        add a update button that downloads the source of that repo, and updates all json files the app is interested in
+        Render planetary locations on a sphere
+
+
+
+
+
+very maybe maybe -- not now
+    that github link contains commodities and rough prices, combiend with ship cargo size info, and contract total info, to suggest commodities to fill in the empty space for extra profit
+
+    UEX has a API for player-player trading, but players also feed almost realtime commodities prices from where and what material. can be used for the above idea for getting more accurate profit margins on commodities https://uexcorp.space/api/documentation/
+    unfortunately the API has only a few free request. need 5 euro ish a month. would need to make users use their own API key if this would be implemented

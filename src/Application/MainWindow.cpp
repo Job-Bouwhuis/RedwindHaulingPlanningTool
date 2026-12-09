@@ -8,6 +8,7 @@
 #include "UI/Map/PyroMapWidget.h"
 
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QPushButton>
 #include <QSplitter>
@@ -19,13 +20,13 @@
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
-    setWindowTitle("Pyro Logistics Planner");
+    setWindowTitle("Redwind Contract Planner");
+    setWindowIcon(QIcon(QStringLiteral(":/icons/redwindLinehaulLogo.png")));
     resize(1500, 900);
 
     auto *workspace = new QSplitter(Qt::Horizontal, this);
     auto *modePages = new QTabWidget(workspace);
-    modePages->setMinimumWidth(390);
-    modePages->setMaximumWidth(540);
+    modePages->setMinimumWidth(620);
 
     auto *mapPage = new QWidget(workspace);
     auto *mapLayout = new QVBoxLayout(mapPage);
@@ -131,6 +132,6 @@ MainWindow::MainWindow(QWidget *parent)
     workspace->addWidget(mapPage);
     workspace->setStretchFactor(0, 0);
     workspace->setStretchFactor(1, 1);
-    workspace->setSizes({440, 1060});
+    workspace->setSizes({820, 680});
     setCentralWidget(workspace);
 }

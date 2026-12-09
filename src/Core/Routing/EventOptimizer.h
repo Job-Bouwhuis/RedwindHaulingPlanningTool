@@ -13,6 +13,7 @@ struct EventOptimizationResult {
     EventRound round;
     RoutePlan routePlan;
     std::map<EntityId, double> teamDistancesGm;
+    std::map<EntityId, double> teamEstimatedReturnMinutes;
     std::map<EntityId, int> unclaimedContractsByStation;
     std::vector<std::string> warnings;
 };

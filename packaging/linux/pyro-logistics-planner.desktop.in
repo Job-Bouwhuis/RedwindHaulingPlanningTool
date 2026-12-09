@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Pyro Logistics Planner
-Comment=Plan Pyro hauling routes and fleet operations
-Exec="@CMAKE_INSTALL_FULL_BINDIR@/pyro_logistics_planner"
-TryExec="@CMAKE_INSTALL_FULL_BINDIR@/pyro_logistics_planner"
-Terminal=false
-Categories=Utility;Game;

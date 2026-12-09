@@ -33,6 +33,9 @@ ValidationResult validate(const Ship &ship)
     if (ship.containerCapacity <= 0) {
         result.errors.emplace_back("Ship container capacity must be positive");
     }
+    if (!std::isfinite(ship.travelSpeed100kKmPerSec) || ship.travelSpeed100kKmPerSec < 0.0) {
+        result.errors.emplace_back("Ship travel speed must be finite and non-negative");
+    }
     return result;
 }
 
@@ -84,6 +87,9 @@ ValidationResult validate(const Team &team)
     }
     if (team.maxStationsPerRound <= 0) {
         result.errors.emplace_back("Team station claim limit must be positive");
+    }
+    if (!std::isfinite(team.stopoverBiasMinutes) || team.stopoverBiasMinutes < 0.0) {
+        result.errors.emplace_back("Team stopover time bias must be finite and non-negative");
     }
     std::unordered_set<EntityId> shipIds;
     for (const auto &shipId : team.shipIds) {

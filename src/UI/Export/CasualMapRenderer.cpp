@@ -34,9 +34,12 @@ const pyro::core::Ship *findShip(const pyro::core::Fleet &fleet,
 
 QPointF mapPoint(const pyro::core::Station &station, const QRectF &mapBounds)
 {
-    constexpr double Inset = 44.0;
-    return QPointF(mapBounds.left() + Inset + station.mapX * (mapBounds.width() - 2 * Inset),
-                   mapBounds.top() + Inset + station.mapY * (mapBounds.height() - 2 * Inset));
+    constexpr double WorldWidth = 1000.0;
+    constexpr double WorldHeight = 720.0;
+    const double scale = std::min((mapBounds.width() - 72.0) / WorldWidth,
+                                  (mapBounds.height() - 72.0) / WorldHeight);
+    return mapBounds.center() + QPointF((station.mapX - 0.5) * WorldWidth * scale,
+                                        (station.mapY - 0.5) * WorldHeight * scale);
 }
 
 void drawArrow(QPainter &painter, const QPointF &start, const QPointF &end, const QColor &color)
@@ -47,9 +50,9 @@ void drawArrow(QPainter &painter, const QPointF &start, const QPointF &end, cons
     }
     const QPointF direction = (end - start) / line.length();
     const QPointF normal{-direction.y(), direction.x()};
-    const QPointF tip = end - direction * 24.0;
-    const QPolygonF arrow{tip, tip - direction * 18.0 + normal * 8.0,
-                          tip - direction * 18.0 - normal * 8.0};
+    const QPointF tip = end - direction * 13.0;
+    const QPolygonF arrow{tip, tip - direction * 12.0 + normal * 5.0,
+                          tip - direction * 12.0 - normal * 5.0};
     painter.setPen(Qt::NoPen);
     painter.setBrush(color);
     painter.drawPolygon(arrow);
@@ -83,11 +86,6 @@ QImage CasualMapRenderer::render(const pyro::core::Fleet &fleet,
     painter.setFont(QFont(QStringLiteral("sans-serif"), 34, QFont::Bold));
     painter.drawText(QRectF(70, 38, width - 140, 55), Qt::AlignLeft | Qt::AlignVCenter,
                      QStringLiteral("PYRO SYSTEM — CASUAL ROUTE PLAN"));
-    painter.setPen(QColor{"#8fa6b8"});
-    painter.setFont(QFont(QStringLiteral("sans-serif"), 16));
-    painter.drawText(QRectF(70, 96, width - 140, 32), Qt::AlignLeft | Qt::AlignVCenter,
-                     QStringLiteral("Station positions are visual only · travel distances use the distance table"));
-
     const QRectF mapBounds(55, 150, width * 0.70, height - 220);
     const QRectF legendBounds(width * 0.75, 145, width * 0.22, height - 195);
     painter.setPen(QPen(QColor{113, 172, 202, 35}, 2));
@@ -95,20 +93,20 @@ QImage CasualMapRenderer::render(const pyro::core::Fleet &fleet,
     painter.drawRoundedRect(mapBounds, 24, 24);
 
     const QPointF mapCenter = mapBounds.center();
-    painter.setPen(QPen(QColor{255, 255, 255, 18}, 2));
+    painter.setPen(QPen(QColor{255, 255, 255, 15}, 1.0));
     painter.setBrush(Qt::NoBrush);
     for (int ring = 0; ring < 5; ++ring) {
-        const double diameter = 190.0 + ring * 190.0;
-        painter.drawEllipse(QRectF(mapCenter.x() - diameter * 1.05,
-                                   mapCenter.y() - diameter * 0.45,
-                                   diameter * 2.1, diameter * 0.9));
+        const double diameter = 180.0 + ring * 155.0;
+        painter.drawEllipse(QRectF(mapCenter.x() - diameter * 1.1,
+                                   mapCenter.y() - diameter * 0.58,
+                                   diameter * 2.2, diameter * 1.16));
     }
-    for (int star = 0; star < 180; ++star) {
-        const int x = 70 + (star * 197 + 31) % std::max(1, static_cast<int>(mapBounds.width() - 100));
-        const int y = 170 + (star * 113 + 17) % std::max(1, static_cast<int>(mapBounds.height() - 40));
+    for (int star = 0; star < 85; ++star) {
+        const int x = static_cast<int>(mapBounds.left()) + (star * 173 + 47) % std::max(1, static_cast<int>(mapBounds.width()));
+        const int y = static_cast<int>(mapBounds.top()) + (star * 97 + 31) % std::max(1, static_cast<int>(mapBounds.height()));
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor{185, 218, 243, 35 + (star * 23) % 70});
-        const double radius = star % 11 == 0 ? 2.4 : 1.2;
+        painter.setBrush(QColor{185, 218, 243, 32 + (star * 19) % 70});
+        const double radius = star % 9 == 0 ? 1.5 : 0.8;
         painter.drawEllipse(QPointF(x, y), radius, radius);
     }
 
@@ -132,7 +130,7 @@ QImage CasualMapRenderer::render(const pyro::core::Fleet &fleet,
             }
             const QPointF start = mapPoint(*from, mapBounds);
             const QPointF end = mapPoint(*to, mapBounds);
-            painter.setPen(QPen(color, 5.0, Qt::SolidLine, Qt::RoundCap));
+            painter.setPen(QPen(color, 2.8, Qt::SolidLine, Qt::RoundCap));
             painter.drawLine(start, end);
             drawArrow(painter, start, end, color);
 
@@ -140,13 +138,13 @@ QImage CasualMapRenderer::render(const pyro::core::Fleet &fleet,
             const QString label = distance
                 ? QString::fromStdString(pyro::core::formatDistanceGm(*distance))
                 : QStringLiteral("n/a");
-            const QPointF middle = QLineF(start, end).pointAt(0.5) + QPointF{0, -18};
-            const QRectF labelRect(middle.x() - 48, middle.y() - 18, 96, 36);
+            const QPointF middle = QLineF(start, end).pointAt(0.5) + QPointF{0, -10};
+            const QRectF labelRect(middle.x() - 30, middle.y() - 11, 60, 20);
             painter.setPen(Qt::NoPen);
             painter.setBrush(QColor{4, 12, 20, 230});
-            painter.drawRoundedRect(labelRect, 8, 8);
+            painter.drawRoundedRect(labelRect, 5, 5);
             painter.setPen(color.lighter(120));
-            painter.setFont(QFont(QStringLiteral("sans-serif"), 15, QFont::Bold));
+            painter.setFont(QFont(QStringLiteral("sans-serif"), 8, QFont::DemiBold));
             painter.drawText(labelRect, Qt::AlignCenter, label);
         }
     }
@@ -154,13 +152,13 @@ QImage CasualMapRenderer::render(const pyro::core::Fleet &fleet,
     for (const auto &station : pyro::core::pyroStations()) {
         const QPointF point = mapPoint(station, mapBounds);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor{94, 210, 255, 45});
-        painter.drawEllipse(point, 19, 19);
-        painter.setBrush(QColor{"#85ddfa"});
-        painter.drawEllipse(point, 9, 9);
-        painter.setPen(QPen(QColor{"#06111a"}, 2));
+        painter.setBrush(QColor{94, 210, 255, 28});
+        painter.drawEllipse(point, 14, 14);
+        painter.setBrush(QColor{"#75dafa"});
+        painter.drawEllipse(point, 6, 6);
+        painter.setPen(QPen(QColor{"#07131d"}, 1.6));
         painter.setBrush(Qt::NoBrush);
-        painter.drawEllipse(point, 9, 9);
+        painter.drawEllipse(point, 6, 6);
 
         bool isStart = false;
         for (const auto &shipRoute : plan.routePlan.shipRoutes) {
@@ -171,15 +169,14 @@ QImage CasualMapRenderer::render(const pyro::core::Fleet &fleet,
             }
         }
         if (isStart) {
-            painter.setPen(QPen(QColor{"#ffd36a"}, 4));
+            painter.setPen(QPen(QColor{"#ffd36a"}, 2.5));
             painter.setBrush(Qt::NoBrush);
             painter.drawEllipse(point, 15, 15);
         }
 
         painter.setPen(QColor{"#e2edf4"});
-        painter.setFont(QFont(QStringLiteral("sans-serif"), 15, QFont::DemiBold));
-        const qreal labelX = station.mapX > 0.76 ? point.x() - 205 : point.x() + 16;
-        painter.drawText(QRectF(labelX, point.y() - 20, 190, 38),
+        painter.setFont(QFont(QStringLiteral("sans-serif"), 9, QFont::Medium));
+        painter.drawText(QRectF(point.x() + 11, point.y() - 11, 190, 22),
                          Qt::AlignLeft | Qt::AlignVCenter,
                          QString::fromStdString(station.name));
     }

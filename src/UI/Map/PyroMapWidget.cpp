@@ -65,12 +65,12 @@ PyroMapWidget::PyroMapWidget(QWidget *parent)
 
     stationCountEditor_ = new QFrame(this);
     stationCountEditor_->setObjectName(QStringLiteral("stationCountEditor"));
-    stationCountEditor_->setFixedWidth(238);
+    stationCountEditor_->setFixedWidth(340);
     stationCountEditor_->setStyleSheet(QStringLiteral(
         "QFrame#stationCountEditor { background: #102536; border: 1px solid #65c9e8; border-radius: 8px; }"
         "QLabel { color: #e7f2f7; border: none; }"
         "QSpinBox { background: #f3f7fa; color: #142431; border: 1px solid #6f8998; border-radius: 3px; padding: 2px; }"
-        "QPushButton { color: #e7f2f7; background: #244356; border: 1px solid #46677a; border-radius: 4px; padding: 2px 6px; }"));
+        "QPushButton { color: #e7f2f7; background: #244356; border: 1px solid #46677a; border-radius: 4px; padding: 2px 6px; font-size: 15px; font-weight: 700; }"));
     auto *editorLayout = new QVBoxLayout(stationCountEditor_);
     editorLayout->setContentsMargins(10, 8, 10, 9);
     editorLayout->setSpacing(6);
@@ -85,20 +85,42 @@ PyroMapWidget::PyroMapWidget(QWidget *parent)
 
     auto *pickupRow = new QHBoxLayout;
     pickupRow->addWidget(new QLabel(tr("Pickups"), stationCountEditor_));
+    auto *pickupDown = new QPushButton(QStringLiteral("−"), stationCountEditor_);
+    pickupDown->setFixedSize(44, 38);
+    pickupDown->setAccessibleName(tr("Decrease pickup count"));
+    pickupRow->addWidget(pickupDown);
     stationPickupCount_ = new QSpinBox(stationCountEditor_);
     stationPickupCount_->setRange(0, std::numeric_limits<int>::max());
+    stationPickupCount_->setMinimumHeight(36);
     pickupRow->addWidget(stationPickupCount_);
+    auto *pickupUp = new QPushButton(QStringLiteral("+"), stationCountEditor_);
+    pickupUp->setFixedSize(44, 38);
+    pickupUp->setAccessibleName(tr("Increase pickup count"));
+    pickupRow->addWidget(pickupUp);
     editorLayout->addLayout(pickupRow);
 
     auto *dropoffRow = new QHBoxLayout;
     dropoffRow->addWidget(new QLabel(tr("Dropoffs"), stationCountEditor_));
+    auto *dropoffDown = new QPushButton(QStringLiteral("−"), stationCountEditor_);
+    dropoffDown->setFixedSize(44, 38);
+    dropoffDown->setAccessibleName(tr("Decrease dropoff count"));
+    dropoffRow->addWidget(dropoffDown);
     stationDropoffCount_ = new QSpinBox(stationCountEditor_);
     stationDropoffCount_->setRange(0, std::numeric_limits<int>::max());
+    stationDropoffCount_->setMinimumHeight(36);
     dropoffRow->addWidget(stationDropoffCount_);
+    auto *dropoffUp = new QPushButton(QStringLiteral("+"), stationCountEditor_);
+    dropoffUp->setFixedSize(44, 38);
+    dropoffUp->setAccessibleName(tr("Increase dropoff count"));
+    dropoffRow->addWidget(dropoffUp);
     editorLayout->addLayout(dropoffRow);
     stationCountEditor_->hide();
 
     connect(closeEditor, &QPushButton::clicked, stationCountEditor_, &QWidget::hide);
+    connect(pickupDown, &QPushButton::clicked, stationPickupCount_, [this] { stationPickupCount_->setValue(std::max(0, stationPickupCount_->value() - 1)); });
+    connect(pickupUp, &QPushButton::clicked, stationPickupCount_, [this] { stationPickupCount_->stepUp(); });
+    connect(dropoffDown, &QPushButton::clicked, stationDropoffCount_, [this] { stationDropoffCount_->setValue(std::max(0, stationDropoffCount_->value() - 1)); });
+    connect(dropoffUp, &QPushButton::clicked, stationDropoffCount_, [this] { stationDropoffCount_->stepUp(); });
     connect(stationPickupCount_, &QSpinBox::valueChanged, this, [this](int value) {
         if (stationCountEditorStationId_) {
             emit stationCountsChanged(QString::fromStdString(*stationCountEditorStationId_),
@@ -465,6 +487,17 @@ void PyroMapWidget::mousePressEvent(QMouseEvent *event)
     if (event->button() != Qt::LeftButton) {
         QWidget::mousePressEvent(event);
         return;
+    }
+
+    if (stationCountEditor_->isVisible()) {
+        const QRectF popupBounds(stationCountEditor_->geometry());
+        const qreal horizontalMargin = popupBounds.width() * 0.1;
+        const qreal verticalMargin = popupBounds.height() * 0.1;
+        const QRectF dismissalBounds = popupBounds.adjusted(
+            -horizontalMargin, -verticalMargin, horizontalMargin, verticalMargin);
+        if (!dismissalBounds.contains(event->position())) {
+            stationCountEditor_->hide();
+        }
     }
 
     if (const auto *station = stationAt(event->position())) {

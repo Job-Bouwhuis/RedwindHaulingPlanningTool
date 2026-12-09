@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numeric>
 #include <tuple>
 
 namespace pyro::core {
@@ -110,7 +111,8 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
         std::size_t vehicleIndex = 0;
         EntityId pickupStationId;
         BatchChoice batchChoice;
-        std::int64_t currentWorkload = 0;
+        double pickupBalanceCost = 0.0;
+        double distanceBalanceCost = 0.0;
         EntityId shipId;
     };
 
@@ -173,11 +175,58 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
     };
 
     std::map<EntityId, int> remainingPickups;
+    std::int64_t totalRouteablePickups = 0;
     for (const auto &[stationId, count] : request.contractAvailability.countsByStation) {
         if (count > 0 && distances.containsStationId(stationId)) {
             remainingPickups.emplace(stationId, count);
+            totalRouteablePickups += count;
         }
     }
+
+    auto pickupBalanceCost = [&](std::size_t candidateVehicle) {
+        // Every contract uses the same configured box estimate, so balancing
+        // contract counts also balances estimated boxes transferred.
+        const double target = static_cast<double>(totalRouteablePickups)
+            / static_cast<double>(vehicles.size());
+        double cost = 0.0;
+        for (std::size_t index = 0; index < vehicles.size(); ++index) {
+            const double assigned = static_cast<double>(vehicles[index].assignedContracts
+                + (index == candidateVehicle ? 1 : 0));
+            const double difference = assigned - target;
+            cost += difference * difference;
+        }
+        return cost;
+    };
+
+    auto distanceBalanceCost = [&](std::size_t candidateVehicle, const BatchChoice &choice) {
+        std::vector<double> projected;
+        projected.reserve(vehicles.size());
+        for (std::size_t index = 0; index < vehicles.size(); ++index) {
+            const auto &vehicle = vehicles[index];
+            double distance = 0.0;
+            for (std::size_t batchIndex = 0; batchIndex < vehicle.batches.size(); ++batchIndex) {
+                if (index == candidateVehicle && !choice.newBatch
+                    && batchIndex + 1 == vehicle.batches.size()) {
+                    distance += choice.batch.distanceGm;
+                } else {
+                    distance += vehicle.batches[batchIndex].distanceGm;
+                }
+            }
+            if (index == candidateVehicle && choice.newBatch) {
+                distance += choice.batch.distanceGm;
+            }
+            projected.push_back(distance);
+        }
+        const double totalDistance = std::accumulate(projected.begin(), projected.end(), 0.0);
+        const double meanDistance = totalDistance / static_cast<double>(projected.size());
+        const double normalization = std::max(1.0, meanDistance * meanDistance);
+        double cost = 0.0;
+        for (const double distance : projected) {
+            const double difference = distance - meanDistance;
+            cost += difference * difference / normalization;
+        }
+        return cost;
+    };
 
     while (!remainingPickups.empty() && !destinations.empty() && !vehicles.empty()) {
         std::optional<Choice> best;
@@ -215,22 +264,34 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
                         continue;
                     }
                     const double marginalDistance = calculated->distanceGm - previousBatchDistance;
-                    const Choice choice{vehicleIndex, pickupStationId,
-                                        {*calculated, marginalDistance, insertionIndex, newBatch},
-                                        vehicle.assignedContracts, vehicle.ship->id};
+                    const BatchChoice batchChoice{
+                        *calculated, marginalDistance, insertionIndex, newBatch};
+                    const Choice choice{vehicleIndex, pickupStationId, batchChoice,
+                        pickupBalanceCost(vehicleIndex),
+                        distanceBalanceCost(vehicleIndex, batchChoice), vehicle.ship->id};
                     constexpr double TieTolerance = 1e-9;
-                    if (!best || choice.batchChoice.marginalDistanceGm
-                            < best->batchChoice.marginalDistanceGm - TieTolerance
-                        || (std::abs(choice.batchChoice.marginalDistanceGm
-                                     - best->batchChoice.marginalDistanceGm) <= TieTolerance
-                            && (choice.currentWorkload < best->currentWorkload
-                                || (choice.currentWorkload == best->currentWorkload
-                                    && std::tie(choice.shipId, choice.pickupStationId,
-                                                choice.batchChoice.batch.dropoffStationId,
-                                                choice.batchChoice.insertionIndex)
-                                        < std::tie(best->shipId, best->pickupStationId,
-                                                   best->batchChoice.batch.dropoffStationId,
-                                                   best->batchChoice.insertionIndex))))) {
+                    const bool betterPickupBalance = !best
+                        || choice.pickupBalanceCost < best->pickupBalanceCost - TieTolerance;
+                    const bool samePickupBalance = best
+                        && std::abs(choice.pickupBalanceCost - best->pickupBalanceCost) <= TieTolerance;
+                    const bool betterDistanceBalance = samePickupBalance
+                        && choice.distanceBalanceCost < best->distanceBalanceCost - TieTolerance;
+                    const bool sameDistanceBalance = samePickupBalance && best
+                        && std::abs(choice.distanceBalanceCost - best->distanceBalanceCost) <= TieTolerance;
+                    const bool betterFlightCost = sameDistanceBalance
+                        && choice.batchChoice.marginalDistanceGm
+                            < best->batchChoice.marginalDistanceGm - TieTolerance;
+                    const bool sameFlightCost = sameDistanceBalance && best
+                        && std::abs(choice.batchChoice.marginalDistanceGm
+                                    - best->batchChoice.marginalDistanceGm) <= TieTolerance;
+                    if (betterPickupBalance || betterDistanceBalance || betterFlightCost
+                        || (sameFlightCost
+                            && std::tie(choice.shipId, choice.pickupStationId,
+                                        choice.batchChoice.batch.dropoffStationId,
+                                        choice.batchChoice.insertionIndex)
+                                < std::tie(best->shipId, best->pickupStationId,
+                                           best->batchChoice.batch.dropoffStationId,
+                                           best->batchChoice.insertionIndex))) {
                         best = choice;
                     }
                 }

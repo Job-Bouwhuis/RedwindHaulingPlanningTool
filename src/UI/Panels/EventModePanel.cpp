@@ -12,6 +12,7 @@
 #include <QColor>
 #include <QComboBox>
 #include <QDialog>
+#include <QDoubleSpinBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -26,6 +27,13 @@
 #include <QSpinBox>
 #include <QStringList>
 #include <QTimer>
+#include <QTableWidget>
+#include <QTableWidgetItem>
+#include <QHeaderView>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QSettings>
+#include <QTabWidget>
 #include <QVBoxLayout>
 #include <QUuid>
 
@@ -77,25 +85,62 @@ EventModePanel::EventModePanel(ContractPanel *contractPanel,
     : QWidget(parent), contractPanel_(contractPanel), mapWidget_(mapWidget)
 {
     auto *root = new QVBoxLayout(this);
+    auto *tabs = new QTabWidget(this);
+    auto *planPage = new QWidget(tabs);
+    auto *planLayout = new QVBoxLayout(planPage);
+    auto *teamPage = new QWidget(tabs);
+    auto *teamLayout = new QVBoxLayout(teamPage);
+    tabs->addTab(planPage, tr("Event Plan"));
+    tabs->addTab(teamPage, tr("Teams"));
+    root->addWidget(tabs);
 
     auto *intro = new QLabel(
-        tr("Choose the saved fleet that represents your teams; each ship is one team. "
-           "Click a station on the map to set pickup and dropoff counts. Assignments update automatically. "
-           "Automatic starts place each team at its first assigned pickup."), this);
+        tr("Set pickup and dropoff counts on the map. Assignments update automatically. "
+           "Teams are configured in the Teams tab before the event."), planPage);
     intro->setWordWrap(true);
-    root->addWidget(intro);
+    planLayout->addWidget(intro);
 
-    auto *fleetRow = new QHBoxLayout;
-    profileSelector_ = new QComboBox(this);
-    auto *refreshButton = new QPushButton(tr("Refresh"), this);
-    fleetRow->addWidget(new QLabel(tr("Team fleet"), this));
-    fleetRow->addWidget(profileSelector_, 1);
-    fleetRow->addWidget(refreshButton);
-    root->addLayout(fleetRow);
+    auto *teamIntro = new QLabel(tr("Define each team lead, ship owner, ship prefab, and extra landing/takeoff minutes per stop."), teamPage);
+    teamIntro->setWordWrap(true);
+    teamLayout->addWidget(teamIntro);
+    auto *eventSaveRow = new QHBoxLayout;
+    eventName_ = new QLineEdit(teamPage);
+    eventName_->setPlaceholderText(tr("Event name"));
+    auto *saveEventButton = new QPushButton(tr("Save Event Setup"), teamPage);
+    eventSaveRow->addWidget(eventName_, 1);
+    eventSaveRow->addWidget(saveEventButton);
+    teamLayout->addLayout(eventSaveRow);
+    auto *eventLoadRow = new QHBoxLayout;
+    savedEventSelector_ = new QComboBox(teamPage);
+    savedEventSelector_->setPlaceholderText(tr("Choose a saved event"));
+    auto *loadEventButton = new QPushButton(tr("Load"), teamPage);
+    auto *deleteEventButton = new QPushButton(tr("Delete"), teamPage);
+    eventLoadRow->addWidget(savedEventSelector_, 1);
+    eventLoadRow->addWidget(loadEventButton);
+    eventLoadRow->addWidget(deleteEventButton);
+    teamLayout->addLayout(eventLoadRow);
+    auto *teamButtons = new QHBoxLayout;
+    auto *addTeamButton = new QPushButton(tr("Add Team"), teamPage);
+    auto *removeTeamButton = new QPushButton(tr("Remove Selected Team"), teamPage);
+    auto *refreshButton = new QPushButton(tr("Refresh Prefabs"), teamPage);
+    teamButtons->addWidget(addTeamButton);
+    teamButtons->addWidget(removeTeamButton);
+    teamButtons->addStretch(1);
+    teamButtons->addWidget(refreshButton);
+    teamLayout->addLayout(teamButtons);
+    teamConfigTable_ = new QTableWidget(teamPage);
+    teamConfigTable_->setColumnCount(4);
+    teamConfigTable_->setHorizontalHeaderLabels({tr("Team lead"), tr("Ship owner/name"), tr("Ship prefab"), tr("Extra min / stop")});
+    teamConfigTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    teamConfigTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    teamConfigTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    teamConfigTable_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    teamConfigTable_->verticalHeader()->setVisible(false);
+    teamLayout->addWidget(teamConfigTable_, 1);
 
     automaticStarts_ = new QCheckBox(tr("Choose a starting station for each team automatically"), this);
     automaticStarts_->setChecked(true);
-    root->addWidget(automaticStarts_);
+    planLayout->addWidget(automaticStarts_);
 
     auto *startForm = new QFormLayout;
     startingStation_ = new QComboBox(this);
@@ -110,38 +155,40 @@ EventModePanel::EventModePanel(ContractPanel *contractPanel,
     stationLimit_->setRange(1, static_cast<int>(pyro::core::pyroStations().size()));
     stationLimit_->setValue(3);
     startForm->addRow(tr("Max locations per team"), stationLimit_);
-    root->addLayout(startForm);
+    planLayout->addLayout(startForm);
 
     auto *tip = new QLabel(
         tr("The location limit is used when the teams can cover all pickup locations. "
            "If there are too few teams, it is relaxed so all available work can be assigned."), this);
     tip->setWordWrap(true);
-    root->addWidget(tip);
+    planLayout->addWidget(tip);
 
-    summaryLabel_ = new QLabel(tr("Select a fleet to create teams."), this);
+    summaryLabel_ = new QLabel(tr("Define teams to start planning."), planPage);
     summaryLabel_->setWordWrap(true);
-    root->addWidget(summaryLabel_);
+    planLayout->addWidget(summaryLabel_);
     exportButton_ = new QPushButton(tr("Preview / Export Team Routes…"), this);
     exportButton_->setEnabled(false);
-    root->addWidget(exportButton_);
+    planLayout->addWidget(exportButton_);
+    auto *clearButton = new QPushButton(tr("Quick Clear Contracts and Route"), planPage);
+    planLayout->addWidget(clearButton);
 
     auto *teamRow = new QHBoxLayout;
     auto *teamColumn = new QVBoxLayout;
     auto *taskColumn = new QVBoxLayout;
-    teamSelector_ = new QListWidget(this);
+    teamSelector_ = new QListWidget(planPage);
     teamSelector_->setMaximumHeight(150);
-    tasksList_ = new QListWidget(this);
-    teamColumn->addWidget(new QLabel(tr("Teams · color matches map route"), this));
+    tasksList_ = new QListWidget(planPage);
+    teamColumn->addWidget(new QLabel(tr("Teams · color matches map route"), planPage));
     teamColumn->addWidget(teamSelector_);
-    taskColumn->addWidget(new QLabel(tr("Assigned pickups · click to complete or undo"), this));
+    taskColumn->addWidget(new QLabel(tr("Assigned pickups · click to complete or undo"), planPage));
     taskColumn->addWidget(tasksList_);
     teamRow->addLayout(teamColumn, 1);
     teamRow->addLayout(taskColumn, 2);
-    root->addLayout(teamRow, 1);
+    planLayout->addLayout(teamRow, 1);
 
     unclaimedLabel_ = new QLabel(tr("No event plan yet."), this);
     unclaimedLabel_->setWordWrap(true);
-    root->addWidget(unclaimedLabel_);
+    planLayout->addWidget(unclaimedLabel_);
     statusLabel_ = new QLabel(this);
     statusLabel_->setWordWrap(true);
     root->addWidget(statusLabel_);
@@ -151,9 +198,30 @@ EventModePanel::EventModePanel(ContractPanel *contractPanel,
     optimizationTimer_->setInterval(160);
     connect(optimizationTimer_, &QTimer::timeout, this, [this] { optimizeAssignments(); });
     connect(refreshButton, &QPushButton::clicked, this, [this] { refreshProfiles(); });
+    connect(saveEventButton, &QPushButton::clicked, this, [this] { saveEventProfile(); });
+    connect(loadEventButton, &QPushButton::clicked, this, [this] { loadEventProfile(); });
+    connect(deleteEventButton, &QPushButton::clicked, this, [this] { deleteEventProfile(); });
+    connect(eventName_, &QLineEdit::textEdited, this, [this](const QString &name) { event_.name = toUtf8(name); });
+    connect(addTeamButton, &QPushButton::clicked, this, [this] {
+        const int row = teamConfigTable_->rowCount();
+        appendTeamRow(tr("Team %1 lead").arg(row + 1), tr("Team %1 ship").arg(row + 1));
+        rebuildTeamsFromTable();
+    });
+    connect(removeTeamButton, &QPushButton::clicked, this, [this] {
+        const int row = teamConfigTable_->currentRow();
+        if (row >= 0) { teamConfigTable_->removeRow(row); rebuildTeamsFromTable(); }
+    });
+    connect(teamConfigTable_, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *) { rebuildTeamsFromTable(); });
+    connect(clearButton, &QPushButton::clicked, this, [this] {
+        optimizationTimer_->stop();
+        contractPanel_->resetCounts();
+        optimizationTimer_->stop();
+        result_.reset(); round_.reset();
+        exportButton_->setEnabled(false);
+        renderTeamList(); renderTasks(); renderUnclaimed(); updateMap();
+        showStatus(tr("Contract counts and event route cleared."));
+    });
     connect(exportButton_, &QPushButton::clicked, this, [this] { previewExport(); });
-    connect(profileSelector_, &QComboBox::currentIndexChanged,
-            this, [this](int) { loadSelectedFleet(); });
     connect(automaticStarts_, &QCheckBox::toggled, this, [this](bool automatic) {
         startingStation_->setEnabled(!automatic);
         scheduleOptimization();
@@ -170,86 +238,267 @@ EventModePanel::EventModePanel(ContractPanel *contractPanel,
             this, [this](QListWidgetItem *item) { toggleSelectedTask(item); });
 
     event_.id = newEntityId();
+    QSettings teamSettings;
+    const int savedTeams = teamSettings.beginReadArray(QStringLiteral("eventTeams"));
+    for (int index = 0; index < savedTeams; ++index) {
+        teamSettings.setArrayIndex(index);
+        appendTeamRow(teamSettings.value(QStringLiteral("lead")).toString(),
+                      teamSettings.value(QStringLiteral("owner")).toString(),
+                      teamSettings.value(QStringLiteral("prefabId")).toString(),
+                      teamSettings.value(QStringLiteral("stopoverBiasMinutes"), 0.0).toDouble());
+    }
+    teamSettings.endArray();
     refreshProfiles();
+}
+
+void EventModePanel::appendTeamRow(const QString &lead, const QString &owner,
+                                   const QString &prefabId, double stopoverBiasMinutes)
+{
+    const int row = teamConfigTable_->rowCount();
+    teamConfigTable_->insertRow(row);
+    teamConfigTable_->setItem(row, 0, new QTableWidgetItem(lead));
+    teamConfigTable_->setItem(row, 1, new QTableWidgetItem(owner));
+    auto *prefab = new QComboBox(teamConfigTable_);
+    prefab->addItem(tr("Select ship prefab"), QString{});
+    std::string error;
+    for (const auto &entry : prefabStore_.list(&error)) {
+        prefab->addItem(tr("%1 · %2 × 100K km/s")
+            .arg(fromUtf8(entry.name)).arg(entry.travelSpeed100kKmPerSec, 0, 'f', 2),
+            fromUtf8(entry.id));
+    }
+    const int selected = prefab->findData(prefabId);
+    if (selected >= 0) prefab->setCurrentIndex(selected);
+    teamConfigTable_->setCellWidget(row, 2, prefab);
+    connect(prefab, &QComboBox::currentIndexChanged, this, [this](int) { rebuildTeamsFromTable(); });
+    auto *stopover = new QDoubleSpinBox(teamConfigTable_);
+    stopover->setRange(0.0, 240.0);
+    stopover->setDecimals(1);
+    stopover->setSingleStep(0.5);
+    stopover->setValue(std::max(0.0, stopoverBiasMinutes));
+    stopover->setToolTip(tr("Extra minutes added for each pickup and dropoff stop to account for pilot landing/takeoff time."));
+    teamConfigTable_->setCellWidget(row, 3, stopover);
+    connect(stopover, &QDoubleSpinBox::valueChanged, this, [this](double) { rebuildTeamsFromTable(); });
 }
 
 void EventModePanel::refreshProfiles()
 {
-    const auto previousId = profileSelector_->currentData().toString();
-    const QSignalBlocker blocker(profileSelector_);
-    profileSelector_->clear();
-    profileSelector_->addItem(tr("Select a saved fleet"), QString{});
-    std::vector<std::string> warnings;
-    const auto profiles = profileStore_.list(&warnings);
-    int selected = 0;
-    for (const auto &profile : profiles) {
-        profileSelector_->addItem(fromUtf8(profile.name.empty() ? std::string{"Unnamed fleet"}
-                                                                 : profile.name),
-                                  fromUtf8(profile.id));
-        if (profileSelector_->itemData(profileSelector_->count() - 1).toString() == previousId) {
-            selected = profileSelector_->count() - 1;
+    refreshSavedEvents();
+    const auto prefabs = prefabStore_.list();
+    for (int row = 0; row < teamConfigTable_->rowCount(); ++row) {
+        auto *combo = qobject_cast<QComboBox *>(teamConfigTable_->cellWidget(row, 2));
+        if (!combo) continue;
+        const auto previous = combo->currentData().toString();
+        const QSignalBlocker blocker(combo);
+        combo->clear(); combo->addItem(tr("Select ship prefab"), QString{});
+        int selected = 0;
+        for (const auto &entry : prefabs) {
+            combo->addItem(tr("%1 · %2 × 100K km/s")
+                .arg(fromUtf8(entry.name)).arg(entry.travelSpeed100kKmPerSec, 0, 'f', 2),
+                fromUtf8(entry.id));
+            if (combo->itemData(combo->count() - 1).toString() == previous) selected = combo->count() - 1;
         }
+        combo->setCurrentIndex(selected);
     }
-    profileSelector_->setCurrentIndex(selected);
-    loadSelectedFleet();
-    if (!warnings.empty()) {
-        showStatus(tr("Some saved fleets could not be read: %1").arg(fromUtf8(warnings.front())), true);
-    }
+    rebuildTeamsFromTable();
 }
 
-void EventModePanel::loadSelectedFleet()
+void EventModePanel::refreshSavedEvents()
 {
-    optimizationTimer_->stop();
-    const auto profileId = toUtf8(profileSelector_->currentData().toString());
-    if (profileId.empty()) {
-        selectedFleet_.reset();
-        event_.ships.clear();
-        event_.teams.clear();
-        round_.reset();
-        result_.reset();
-        exportButton_->setEnabled(false);
-        renderTeamList();
-        renderTasks();
-        renderUnclaimed();
-        updateMap();
-        summaryLabel_->setText(tr("Select a saved fleet to use its ships as event teams."));
-        showStatus(tr("Teams are taken from the saved fleet; edit them in Fleet before the mission."));
-        return;
+    const QString selectedName = savedEventSelector_->currentData().toString();
+    QSettings settings;
+    const auto profiles = settings.value(QStringLiteral("savedEventProfiles")).toList();
+    const QSignalBlocker blocker(savedEventSelector_);
+    savedEventSelector_->clear();
+    savedEventSelector_->addItem(tr("Choose a saved event"), QString{});
+    int selected = 0;
+    for (const auto &entry : profiles) {
+        const auto profile = entry.toMap();
+        const QString name = profile.value(QStringLiteral("name")).toString();
+        if (name.isEmpty()) continue;
+        savedEventSelector_->addItem(name, name);
+        if (name == selectedName) selected = savedEventSelector_->count() - 1;
     }
+    savedEventSelector_->setCurrentIndex(selected);
+}
 
-    std::string error;
-    selectedFleet_ = profileStore_.load(profileId, &error);
-    if (!selectedFleet_) {
-        showStatus(fromUtf8(error), true);
+void EventModePanel::saveEventProfile()
+{
+    const QString name = eventName_->text().trimmed();
+    if (name.isEmpty()) {
+        showStatus(tr("Enter an event name before saving."), true);
         return;
     }
-    event_ = {};
-    event_.id = newEntityId();
-    event_.ships = selectedFleet_->ships;
-    for (const auto &ship : selectedFleet_->ships) {
-        const auto name = ship.name.empty() ? ship.id : ship.name;
-        event_.teams.push_back({newEntityId(), name, {ship.id}, std::nullopt, stationLimit_->value()});
+    QVariantList teams;
+    for (int row = 0; row < teamConfigTable_->rowCount(); ++row) {
+        const auto *lead = teamConfigTable_->item(row, 0);
+        const auto *owner = teamConfigTable_->item(row, 1);
+        const auto *prefab = qobject_cast<QComboBox *>(teamConfigTable_->cellWidget(row, 2));
+        teams.push_back(QVariantMap{
+            {QStringLiteral("lead"), lead ? lead->text() : QString{}},
+            {QStringLiteral("owner"), owner ? owner->text() : QString{}},
+            {QStringLiteral("prefabId"), prefab ? prefab->currentData().toString() : QString{}},
+            {QStringLiteral("stopoverBiasMinutes"),
+             qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 3))
+                 ? qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 3))->value() : 0.0},
+        });
     }
+    QSettings settings;
+    auto profiles = settings.value(QStringLiteral("savedEventProfiles")).toList();
+    auto existing = std::find_if(profiles.begin(), profiles.end(), [&](const QVariant &entry) {
+        return entry.toMap().value(QStringLiteral("name")).toString() == name;
+    });
+    if (existing != profiles.end()
+        && QMessageBox::question(this, tr("Replace saved event"),
+               tr("A saved event named '%1' already exists. Replace it?").arg(name),
+               QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+        return;
+    }
+    const QVariantMap profile{
+        {QStringLiteral("name"), name},
+        {QStringLiteral("automaticStarts"), automaticStarts_->isChecked()},
+        {QStringLiteral("startingStationId"), startingStation_->currentData().toString()},
+        {QStringLiteral("stationLimit"), stationLimit_->value()},
+        {QStringLiteral("teams"), teams},
+    };
+    if (existing == profiles.end()) profiles.push_back(profile); else *existing = profile;
+    settings.setValue(QStringLiteral("savedEventProfiles"), profiles);
+    event_.name = toUtf8(name);
+    refreshSavedEvents();
+    for (int index = 0; index < savedEventSelector_->count(); ++index) {
+        if (savedEventSelector_->itemData(index).toString() == name) {
+            savedEventSelector_->setCurrentIndex(index);
+            break;
+        }
+    }
+    showStatus(tr("Saved event setup '%1' with team data only.").arg(name));
+}
+
+void EventModePanel::loadEventProfile()
+{
+    const QString name = savedEventSelector_->currentData().toString();
+    if (name.isEmpty()) return;
+    QSettings settings;
+    const auto profiles = settings.value(QStringLiteral("savedEventProfiles")).toList();
+    const auto profileIt = std::find_if(profiles.begin(), profiles.end(), [&](const QVariant &entry) {
+        return entry.toMap().value(QStringLiteral("name")).toString() == name;
+    });
+    if (profileIt == profiles.end()) {
+        showStatus(tr("Saved event could not be found."), true);
+        refreshSavedEvents();
+        return;
+    }
+    const auto profile = profileIt->toMap();
+    event_.name = toUtf8(name);
+    eventName_->setText(name);
+    automaticStarts_->setChecked(profile.value(QStringLiteral("automaticStarts"), true).toBool());
+    startingStation_->setCurrentIndex(std::max(0, startingStation_->findData(
+        profile.value(QStringLiteral("startingStationId")).toString())));
+    stationLimit_->setValue(std::clamp(profile.value(QStringLiteral("stationLimit"), 3).toInt(),
+        1, static_cast<int>(pyro::core::pyroStations().size())));
+    teamConfigTable_->setRowCount(0);
+    for (const auto &teamValue : profile.value(QStringLiteral("teams")).toList()) {
+        const auto team = teamValue.toMap();
+        appendTeamRow(team.value(QStringLiteral("lead")).toString(),
+                      team.value(QStringLiteral("owner")).toString(),
+                      team.value(QStringLiteral("prefabId")).toString(),
+                      team.value(QStringLiteral("stopoverBiasMinutes"), 0.0).toDouble());
+    }
+    startingStation_->setEnabled(!automaticStarts_->isChecked());
+    rebuildTeamsFromTable();
+    showStatus(tr("Loaded '%1'. Current pickup and dropoff counts were left as entered.").arg(name));
+}
+
+void EventModePanel::deleteEventProfile()
+{
+    const QString name = savedEventSelector_->currentData().toString();
+    if (name.isEmpty()) return;
+    if (QMessageBox::question(this, tr("Delete saved event"),
+            tr("Delete the saved event setup '%1'?").arg(name),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+    QSettings settings;
+    auto profiles = settings.value(QStringLiteral("savedEventProfiles")).toList();
+    profiles.erase(std::remove_if(profiles.begin(), profiles.end(), [&](const QVariant &entry) {
+        return entry.toMap().value(QStringLiteral("name")).toString() == name;
+    }), profiles.end());
+    settings.setValue(QStringLiteral("savedEventProfiles"), profiles);
+    refreshSavedEvents();
+    showStatus(tr("Deleted saved event setup '%1'.").arg(name));
+}
+
+void EventModePanel::rebuildTeamsFromTable()
+{
+    const auto oldTeams = event_.teams;
+    event_.ships.clear(); event_.teams.clear();
+    const auto prefabs = prefabStore_.list();
+    for (int row = 0; row < teamConfigTable_->rowCount(); ++row) {
+        auto *leadItem = teamConfigTable_->item(row, 0);
+        auto *ownerItem = teamConfigTable_->item(row, 1);
+        auto *combo = qobject_cast<QComboBox *>(teamConfigTable_->cellWidget(row, 2));
+        auto *stopover = qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 3));
+        if (!combo || combo->currentData().toString().isEmpty()) continue;
+        const auto prefabId = toUtf8(combo->currentData().toString());
+        const auto prefab = std::find_if(prefabs.begin(), prefabs.end(), [&](const auto &candidate) { return candidate.id == prefabId; });
+        if (prefab == prefabs.end()) continue;
+        pyro::core::EntityId teamId = newEntityId();
+        pyro::core::EntityId shipId = newEntityId();
+        std::optional<pyro::core::EntityId> starting;
+        const auto prior = static_cast<std::size_t>(row) < oldTeams.size() ? std::optional{oldTeams[static_cast<std::size_t>(row)]} : std::nullopt;
+        if (prior) {
+            teamId = prior->id; starting = prior->startingStationId;
+            if (!prior->shipIds.empty()) shipId = prior->shipIds.front();
+        }
+        auto ownerName = ownerItem ? toUtf8(ownerItem->text()) : std::string{};
+        if (ownerName.empty()) ownerName = prefab->name;
+        std::string shipName = prefab->name;
+        int samePrefabCount = 0;
+        for (const auto &ship : event_.ships) if (ship.prefabId == prefabId) ++samePrefabCount;
+        if (samePrefabCount == 1) {
+            for (auto &ship : event_.ships) {
+                if (ship.prefabId == prefabId && ship.name == prefab->name) ship.name = prefab->name + " 1";
+            }
+            shipName += " 2";
+        } else if (samePrefabCount > 1) {
+            shipName += " " + std::to_string(samePrefabCount + 1);
+        }
+        event_.ships.push_back({shipId, shipName, prefab->containerCapacity, prefabId,
+                                prefab->travelSpeed100kKmPerSec});
+        pyro::core::Team team{teamId, ownerName, {shipId}, starting, stationLimit_->value(), {}};
+        team.leadName = leadItem ? toUtf8(leadItem->text()) : std::string{};
+        team.stopoverBiasMinutes = stopover ? stopover->value() : 0.0;
+        event_.teams.push_back(std::move(team));
+    }
+    QSettings teamSettings;
+    teamSettings.beginWriteArray(QStringLiteral("eventTeams"));
+    for (int row = 0; row < teamConfigTable_->rowCount(); ++row) {
+        teamSettings.setArrayIndex(row);
+        if (const auto *lead = teamConfigTable_->item(row, 0)) teamSettings.setValue(QStringLiteral("lead"), lead->text());
+        if (const auto *owner = teamConfigTable_->item(row, 1)) teamSettings.setValue(QStringLiteral("owner"), owner->text());
+        if (const auto *combo = qobject_cast<QComboBox *>(teamConfigTable_->cellWidget(row, 2)))
+            teamSettings.setValue(QStringLiteral("prefabId"), combo->currentData().toString());
+        if (const auto *stopover = qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 3)))
+            teamSettings.setValue(QStringLiteral("stopoverBiasMinutes"), stopover->value());
+    }
+    teamSettings.endArray();
     round_.reset();
     result_.reset();
-    exportButton_->setEnabled(false);
+    exportButton_->setEnabled(!event_.teams.empty());
     renderTeamList();
     renderTasks();
     renderUnclaimed();
     summaryLabel_->setText(tr("%1 teams · one ship per team").arg(event_.teams.size()));
-    showStatus(tr("Team list loaded. Routes recalculate automatically."));
+    showStatus(event_.teams.empty() ? tr("Add teams and choose a ship prefab to begin.") : tr("Team configuration updated."));
     updateMap();
     scheduleOptimization();
 }
 
 void EventModePanel::scheduleOptimization()
 {
-    if (selectedFleet_) optimizationTimer_->start();
+    if (!event_.teams.empty()) optimizationTimer_->start();
 }
 
 void EventModePanel::optimizeAssignments()
 {
-    if (!selectedFleet_) return;
+    if (event_.teams.empty()) return;
     for (auto &team : event_.teams) {
         team.maxStationsPerRound = stationLimit_->value();
         if (automaticStarts_->isChecked()) {
@@ -276,8 +525,28 @@ void EventModePanel::optimizeAssignments()
         contractPanel_->dropoffSet().countsByStation.end(), [](const auto &entry) {
             return entry.second > 0;
         });
-    summaryLabel_->setText(tr("%1 teams · %2 pickups · %3 shared dropoff location(s)")
-        .arg(event_.teams.size()).arg(pickups).arg(dropoffs));
+    QString summary = tr("%1 teams · %2 pickups · %3 shared dropoff location(s)")
+        .arg(event_.teams.size()).arg(pickups).arg(dropoffs);
+    std::size_t activeTeamsWithWork = 0;
+    for (const auto &[teamId, state] : result_->round.teams) {
+        (void)teamId;
+        if (std::any_of(state.tasks.begin(), state.tasks.end(), [](const auto &task) { return !task.completed; }))
+            ++activeTeamsWithWork;
+    }
+    if (activeTeamsWithWork > 0
+        && result_->teamEstimatedReturnMinutes.size() >= activeTeamsWithWork) {
+        std::vector<double> returnTimes;
+        for (const auto &[teamId, minutes] : result_->teamEstimatedReturnMinutes) {
+            (void)teamId;
+            returnTimes.push_back(minutes);
+        }
+        const auto [shortest, longest] = std::minmax_element(returnTimes.begin(), returnTimes.end());
+        summary += tr(" · Estimated return window: %1–%2 min")
+            .arg(*shortest, 0, 'f', 1).arg(*longest, 0, 'f', 1);
+    } else if (activeTeamsWithWork > 0) {
+        summary += tr(" · Set travel speed on the ship prefabs for return-time estimates");
+    }
+    summaryLabel_->setText(summary);
     showStatus(result_->warnings.empty()
         ? tr("Assignments updated.")
         : tr("Some work could not be routed. See the unassigned list."), !result_->warnings.empty());
@@ -305,7 +574,14 @@ void EventModePanel::renderTeamList()
     const QSignalBlocker blocker(teamSelector_);
     teamSelector_->clear();
     for (const auto &team : event_.teams) {
-        QString label = fromUtf8(team.name);
+        QString label = team.leadName.empty()
+            ? fromUtf8(team.name)
+            : tr("%1 — %2").arg(fromUtf8(team.name), fromUtf8(team.leadName));
+        if (result_) {
+            const auto time = result_->teamEstimatedReturnMinutes.find(team.id);
+            if (time != result_->teamEstimatedReturnMinutes.end())
+                label += tr(" · %1 min").arg(time->second, 0, 'f', 1);
+        }
         if (round_) {
             const auto state = round_->teams.find(team.id);
             if (state != round_->teams.end()) label += tr(" · %1").arg(progressName(state->second.progress));

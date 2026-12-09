@@ -1,4 +1,4 @@
-Pyro Logistics Planner
+Redwind Contract Planner
 Software Design Specification & Development Roadmap
 Project type: Cross-platform desktop application
 Primary language: C++20
@@ -10,7 +10,7 @@ Application purpose: Star Citizen – Pyro Redwind hauling operations
 
 1. Project Overview
 1.1 Purpose
-Pyro Logistics Planner is a standalone desktop application designed to assist Star Citizen players with casual hauling and logistics officers with organized Redwind hauling events throughout the Pyro system.
+Redwind Contract Planner is a standalone desktop application designed to assist Star Citizen players with casual hauling and logistics officers with organized Redwind hauling events throughout the Pyro system.
 The application provides a visual representation of Pyro, a contract availability editor, fleet configuration and an optimization engine capable of generating efficient routes for multiple vessels simultaneously.
 It has two primary operating modes:
 Casual Mode: Optimize hauling routes for an arbitrary fleet of vessels based primarily on available contracts and travel distances.
@@ -860,7 +860,7 @@ Manual overrides should not require unnecessary confirmation workflows.
 13.1 Purpose
 The image export system generates standalone visual representations of the application's plans.
 It is intended to make distributing logistics information to other players simple.
-It must not require recipients to install Pyro Logistics Planner.
+It must not require recipients to install Redwind Contract Planner.
 It must not require networking, external image-generation services or cloud storage.
 13.2 Export formats
 PNG is the required initial export format.
@@ -1314,4 +1314,4 @@ Manually adjust assignments without unnecessary restrictions.
 Generate and export a shareable Casual Mode starmap image.
 Generate and export a shareable Event Mode image containing every team's tasks.
 Operate the application entirely offline.
-Final architectural principle: Pyro Logistics Planner should be a lightweight, self-contained C++ desktop application that makes casual hauling and organized events easier to coordinate. It is a convenience tool, not an authoritative logistics platform. Its recommendations should be useful, its interactions should be quick, and its state should always be easy to correct when reality differs from the plan.
+Final architectural principle: Redwind Contract Planner should be a lightweight, self-contained C++ desktop application that makes casual hauling and organized events easier to coordinate. It is a convenience tool, not an authoritative logistics platform. Its recommendations should be useful, its interactions should be quick, and its state should always be easy to correct when reality differs from the plan.

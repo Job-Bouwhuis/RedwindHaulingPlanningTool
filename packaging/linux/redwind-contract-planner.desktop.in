@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Redwind Contract Planner
+Comment=Plan Redwind hauling contracts and routes
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/redwind_contract_planner"
+TryExec=@CMAKE_INSTALL_FULL_BINDIR@/redwind_contract_planner
+Icon=@CMAKE_INSTALL_FULL_DATADIR@/pixmaps/redwind-contract-planner.png
+Terminal=false
+StartupNotify=true
+StartupWMClass=redwind_contract_planner
+Categories=Utility;
+Keywords=Redwind;hauling;contracts;routes;fleet;Star Citizen;

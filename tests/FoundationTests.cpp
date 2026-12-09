@@ -10,7 +10,7 @@ private slots:
     void mainWindowHasApplicationTitle()
     {
         const MainWindow window;
-        QCOMPARE(window.windowTitle(), QStringLiteral("Pyro Logistics Planner"));
+        QCOMPARE(window.windowTitle(), QStringLiteral("Redwind Contract Planner"));
         QVERIFY(window.centralWidget() != nullptr);
     }
 };

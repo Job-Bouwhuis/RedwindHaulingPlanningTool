@@ -3,12 +3,14 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QInputDialog>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -48,18 +50,20 @@ FleetPanel::FleetPanel(QWidget *parent)
     auto *profileRow = new QHBoxLayout;
     profileRow->addWidget(new QLabel(tr("Fleet profile"), this));
     profileSelector_ = new QComboBox(this);
-    profileSelector_->setMinimumWidth(240);
+    profileSelector_->setMinimumWidth(140);
     profileRow->addWidget(profileSelector_, 1);
+    root->addLayout(profileRow);
 
+    auto *profileActions = new QHBoxLayout;
     auto *newButton = new QPushButton(tr("New Fleet"), this);
     auto *duplicateButton = new QPushButton(tr("Duplicate"), this);
     auto *saveButton = new QPushButton(tr("Save"), this);
     deleteProfileButton_ = new QPushButton(tr("Delete"), this);
-    profileRow->addWidget(newButton);
-    profileRow->addWidget(duplicateButton);
-    profileRow->addWidget(saveButton);
-    profileRow->addWidget(deleteProfileButton_);
-    root->addLayout(profileRow);
+    profileActions->addWidget(newButton);
+    profileActions->addWidget(duplicateButton);
+    profileActions->addWidget(saveButton);
+    profileActions->addWidget(deleteProfileButton_);
+    root->addLayout(profileActions);
 
     auto *form = new QFormLayout;
     fleetName_ = new QLineEdit(this);
@@ -68,11 +72,12 @@ FleetPanel::FleetPanel(QWidget *parent)
     root->addLayout(form);
 
     shipsTable_ = new QTableWidget(this);
-    shipsTable_->setColumnCount(3);
-    shipsTable_->setHorizontalHeaderLabels({tr("Ship name"), tr("Container slots"), tr("Capacity (SCU)")});
+    shipsTable_->setColumnCount(4);
+    shipsTable_->setHorizontalHeaderLabels({tr("Ship name"), tr("Container slots"), tr("Capacity (SCU)"), tr("Avg speed (100K km/s)")});
     shipsTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     shipsTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     shipsTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    shipsTable_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     shipsTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
     shipsTable_->setSelectionMode(QAbstractItemView::SingleSelection);
     shipsTable_->verticalHeader()->setVisible(false);
@@ -80,6 +85,8 @@ FleetPanel::FleetPanel(QWidget *parent)
 
     auto *shipActions = new QHBoxLayout;
     auto *addShipButton = new QPushButton(tr("Add Ship"), this);
+    auto *addPrefabButton = new QPushButton(tr("Add Ship Prefab…"), this);
+    auto *savePrefabButton = new QPushButton(tr("Save Selected as Prefab…"), this);
     auto *quickAddButton = new QPushButton(tr("Ship Preview / Quick Add…"), this);
     auto *removeShipButton = new QPushButton(tr("Remove Ship"), this);
     auto *moveUpButton = new QPushButton(tr("Move Up"), this);
@@ -87,13 +94,21 @@ FleetPanel::FleetPanel(QWidget *parent)
     capacitySummary_ = new QLabel(this);
     capacitySummary_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     shipActions->addWidget(addShipButton);
-    shipActions->addWidget(quickAddButton);
+    shipActions->addWidget(addPrefabButton);
     shipActions->addWidget(removeShipButton);
+    moveUpButton->setText(QStringLiteral("↑"));
+    moveUpButton->setAccessibleName(tr("Move selected ship up"));
+    moveDownButton->setText(QStringLiteral("↓"));
+    moveDownButton->setAccessibleName(tr("Move selected ship down"));
     shipActions->addWidget(moveUpButton);
     shipActions->addWidget(moveDownButton);
-    shipActions->addStretch(1);
-    shipActions->addWidget(capacitySummary_);
     root->addLayout(shipActions);
+
+    auto *shipActionsMore = new QHBoxLayout;
+    shipActionsMore->addWidget(savePrefabButton, 1);
+    shipActionsMore->addWidget(quickAddButton, 1);
+    shipActionsMore->addWidget(capacitySummary_);
+    root->addLayout(shipActionsMore);
 
     shipPreviewLabel_ = new QLabel(tr("Select a ship to preview its fleet entry."), this);
     root->addWidget(shipPreviewLabel_);
@@ -139,6 +154,8 @@ FleetPanel::FleetPanel(QWidget *parent)
     connect(saveButton, &QPushButton::clicked, this, [this] { saveCurrentProfile(); });
     connect(deleteProfileButton_, &QPushButton::clicked, this, [this] { deleteCurrentProfile(); });
     connect(addShipButton, &QPushButton::clicked, this, [this] { addShip(); });
+    connect(addPrefabButton, &QPushButton::clicked, this, [this] { addShipFromPrefab(); });
+    connect(savePrefabButton, &QPushButton::clicked, this, [this] { saveSelectedShipAsPrefab(); });
     connect(quickAddButton, &QPushButton::clicked,
             this, [this] { showQuickAddDialog(); });
     connect(removeShipButton, &QPushButton::clicked, this, [this] { removeSelectedShip(); });
@@ -224,6 +241,17 @@ void FleetPanel::renderShips(int selectedRow)
         auto *total = new QTableWidgetItem(QString::number(ship.totalCapacityScu()));
         total->setFlags(total->flags() & ~Qt::ItemIsEditable);
         shipsTable_->setItem(row, 2, total);
+
+        auto *speed = new QDoubleSpinBox(shipsTable_);
+        speed->setRange(0.0, 10000.0);
+        speed->setDecimals(2);
+        speed->setSingleStep(0.01);
+        speed->setValue(ship.travelSpeed100kKmPerSec);
+        speed->setToolTip(tr("Average speed in units of 100,000 km/s. 1.00 = 100,000 km/s and 1.01 = 101,000 km/s. Route estimates automatically use 75% of this value. Zero means unspecified."));
+        shipsTable_->setCellWidget(row, 3, speed);
+        connect(speed, &QDoubleSpinBox::valueChanged, this, [this, row](double value) {
+            updateShipTravelSpeed(row, value);
+        });
     }
 
     if (selectedRow >= 0 && selectedRow < shipsTable_->rowCount()) {
@@ -244,6 +272,9 @@ void FleetPanel::readShipsFromTable()
         }
         if (auto *capacity = qobject_cast<QSpinBox *>(shipsTable_->cellWidget(row, 1))) {
             activeFleet_.ships[static_cast<std::size_t>(row)].containerCapacity = capacity->value();
+        }
+        if (auto *speed = qobject_cast<QDoubleSpinBox *>(shipsTable_->cellWidget(row, 3))) {
+            activeFleet_.ships[static_cast<std::size_t>(row)].travelSpeed100kKmPerSec = speed->value();
         }
     }
 }
@@ -359,7 +390,7 @@ void FleetPanel::deleteCurrentProfile()
 void FleetPanel::addShip()
 {
     readShipsFromTable();
-    activeFleet_.ships.push_back({newEntityId(), {}, 1});
+    activeFleet_.ships.push_back({newEntityId(), {}, 1, {}});
     const int newRow = static_cast<int>(activeFleet_.ships.size()) - 1;
     renderShips(newRow);
     updateCapacitySummary();
@@ -368,6 +399,70 @@ void FleetPanel::addShip()
     if (auto *name = shipsTable_->item(newRow, 0)) {
         shipsTable_->editItem(name);
     }
+}
+
+void FleetPanel::saveSelectedShipAsPrefab()
+{
+    const int row = shipsTable_->currentRow();
+    if (row < 0 || row >= static_cast<int>(activeFleet_.ships.size())) {
+        showStatus(tr("Select a ship to save as a prefab."), true);
+        return;
+    }
+    readShipsFromTable();
+    const auto &ship = activeFleet_.ships[static_cast<std::size_t>(row)];
+    bool accepted = false;
+    const QString name = QInputDialog::getText(this, tr("Save Ship Prefab"), tr("Prefab name"),
+        QLineEdit::Normal, fromUtf8(ship.name), &accepted).trimmed();
+    if (!accepted || name.isEmpty()) return;
+    std::string error;
+    if (!prefabStore_.save({newEntityId(), toUtf8(name), ship.containerCapacity,
+                            ship.travelSpeed100kKmPerSec}, &error)) {
+        showStatus(fromUtf8(error), true);
+        return;
+    }
+    showStatus(tr("Saved %1 as a ship prefab.").arg(name));
+}
+
+void FleetPanel::addShipFromPrefab()
+{
+    std::string error;
+    const auto prefabs = prefabStore_.list(&error);
+    if (!error.empty()) { showStatus(fromUtf8(error), true); return; }
+    if (prefabs.empty()) {
+        showStatus(tr("No saved ship prefabs yet. Save a selected ship as a prefab first."), true);
+        return;
+    }
+    QStringList choices;
+    for (const auto &prefab : prefabs) {
+        choices.push_back(tr("%1 · %2 SCU · %3 × 100K km/s")
+            .arg(fromUtf8(prefab.name)).arg(prefab.containerCapacity * 32)
+            .arg(prefab.travelSpeed100kKmPerSec, 0, 'f', 2));
+    }
+    bool accepted = false;
+    const QString choice = QInputDialog::getItem(this, tr("Add Ship Prefab"), tr("Ship prefab"),
+        choices, 0, false, &accepted);
+    if (!accepted) return;
+    const auto index = choices.indexOf(choice);
+    if (index < 0) return;
+    const auto &prefab = prefabs[static_cast<std::size_t>(index)];
+    readShipsFromTable();
+    auto shipName = prefab.name;
+    int count = 0;
+    for (const auto &ship : activeFleet_.ships) if (ship.prefabId == prefab.id) ++count;
+    if (count > 0) {
+        if (count == 1) {
+            for (auto &ship : activeFleet_.ships) {
+                if (ship.prefabId == prefab.id && ship.name == prefab.name) ship.name = prefab.name + " 1";
+            }
+        }
+        shipName += " " + std::to_string(count + 1);
+    }
+    activeFleet_.ships.push_back({newEntityId(), shipName, prefab.containerCapacity, prefab.id,
+                                  prefab.travelSpeed100kKmPerSec});
+    renderShips(static_cast<int>(activeFleet_.ships.size()) - 1);
+    updateCapacitySummary();
+    setDirty(true);
+    showStatus(tr("Added %1 to the fleet.").arg(fromUtf8(shipName)));
 }
 
 void FleetPanel::saveSelectedShipAsQuickAdd()
@@ -452,9 +547,9 @@ void FleetPanel::updateShipPreview()
 {
     if (activeFleet_.quickAddShipTemplate) {
         const auto &ship = *activeFleet_.quickAddShipTemplate;
-        shipPreviewLabel_->setText(tr("Quick Add preview: %1 · %2 container slots · %3 SCU")
+    shipPreviewLabel_->setText(tr("Quick Add preview: %1 · %2 container slots · %3 SCU · %4 × 100K km/s")
             .arg(fromUtf8(ship.name.empty() ? std::string{"Unnamed ship"} : ship.name))
-            .arg(ship.containerCapacity).arg(ship.totalCapacityScu()));
+            .arg(ship.containerCapacity).arg(ship.totalCapacityScu()).arg(ship.travelSpeed100kKmPerSec, 0, 'f', 2));
         return;
     }
     const int row = shipsTable_->currentRow();
@@ -463,9 +558,9 @@ void FleetPanel::updateShipPreview()
         return;
     }
     const auto &ship = activeFleet_.ships[static_cast<std::size_t>(row)];
-    shipPreviewLabel_->setText(tr("Ship preview: %1 · %2 container slots · %3 SCU")
+    shipPreviewLabel_->setText(tr("Ship preview: %1 · %2 container slots · %3 SCU · %4 × 100K km/s")
         .arg(fromUtf8(ship.name.empty() ? std::string{"Unnamed ship"} : ship.name))
-        .arg(ship.containerCapacity).arg(ship.totalCapacityScu()));
+        .arg(ship.containerCapacity).arg(ship.totalCapacityScu()).arg(ship.travelSpeed100kKmPerSec, 0, 'f', 2));
 }
 
 void FleetPanel::removeSelectedShip()
@@ -510,12 +605,41 @@ void FleetPanel::updateShipCapacity(int row, int capacity)
     updateShipPreview();
 }
 
+void FleetPanel::updateShipTravelSpeed(int row, double speed)
+{
+    if (row < 0 || row >= static_cast<int>(activeFleet_.ships.size())) return;
+    activeFleet_.ships[static_cast<std::size_t>(row)].travelSpeed100kKmPerSec = speed;
+    setDirty(true);
+    updateShipPreview();
+}
+
 void FleetPanel::updateShipName(int row, const QString &name)
 {
     if (row < 0 || row >= static_cast<int>(activeFleet_.ships.size())) {
         return;
     }
     activeFleet_.ships[static_cast<std::size_t>(row)].name = toUtf8(name);
+    std::vector<int> duplicates;
+    for (int index = 0; index < static_cast<int>(activeFleet_.ships.size()); ++index) {
+        const QString candidate = fromUtf8(activeFleet_.ships[static_cast<std::size_t>(index)].name);
+        bool sameFamily = candidate == name;
+        const QString prefix = name + QLatin1Char(' ');
+        if (!sameFamily && candidate.startsWith(prefix)) {
+            bool suffixIsNumber = false;
+            candidate.mid(prefix.size()).toInt(&suffixIsNumber);
+            sameFamily = suffixIsNumber;
+        }
+        if (sameFamily) duplicates.push_back(index);
+    }
+    if (duplicates.size() > 1) {
+        const QSignalBlocker blocker(shipsTable_);
+        for (std::size_t index = 0; index < duplicates.size(); ++index) {
+            const int duplicateRow = duplicates[index];
+            const QString numbered = QStringLiteral("%1 %2").arg(name).arg(index + 1);
+            activeFleet_.ships[static_cast<std::size_t>(duplicateRow)].name = toUtf8(numbered);
+            if (auto *item = shipsTable_->item(duplicateRow, 0)) item->setText(numbered);
+        }
+    }
     setDirty(true);
     updateShipPreview();
 }
