@@ -724,10 +724,12 @@ void EventModePanel::previewExport()
     auto *buttons = new QHBoxLayout;
     auto *saveButton = new QPushButton(tr("Save PNG…"), &dialog);
     auto *copyButton = new QPushButton(tr("Copy Image to Clipboard"), &dialog);
+    auto *copyTextButton = new QPushButton(tr("Copy Route Text"), &dialog);
     auto *closeButton = new QPushButton(tr("Close"), &dialog);
     buttons->addStretch(1);
     buttons->addWidget(saveButton);
     buttons->addWidget(copyButton);
+    buttons->addWidget(copyTextButton);
     buttons->addWidget(closeButton);
     layout->addLayout(buttons);
 
@@ -752,6 +754,37 @@ void EventModePanel::previewExport()
         QApplication::clipboard()->setImage(image);
         message->setText(tr("Event team routes copied to the clipboard."));
         showStatus(tr("Copied event team routes to clipboard."));
+    });
+    connect(copyTextButton, &QPushButton::clicked, this, [this, message] {
+        QStringList teamRoutes;
+        for (const auto &team : event_.teams) {
+            const auto route = std::find_if(result_->routePlan.shipRoutes.begin(),
+                result_->routePlan.shipRoutes.end(), [&](const pyro::core::ShipRoute &entry) {
+                    return !team.shipIds.empty() && entry.shipId == team.shipIds.front();
+                });
+
+            QStringList stations;
+            if (route != result_->routePlan.shipRoutes.end()) {
+                if (route->route.startingStationId) {
+                    stations.push_back(stationName(*route->route.startingStationId));
+                }
+                for (const auto &stop : route->route.stops) {
+                    stations.push_back(stationName(stop.stationId));
+                }
+            }
+            if (!stations.isEmpty()) {
+                teamRoutes.push_back(tr("Team %1: %2")
+                    .arg(fromUtf8(team.name), stations.join(QStringLiteral("->"))));
+            }
+        }
+
+        if (teamRoutes.isEmpty()) {
+            message->setText(tr("There are no assigned team routes to copy."));
+            return;
+        }
+        QApplication::clipboard()->setText(teamRoutes.join(QLatin1Char('\n')));
+        message->setText(tr("Team route text copied to the clipboard."));
+        showStatus(tr("Copied team route text to clipboard."));
     });
     connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
     dialog.exec();

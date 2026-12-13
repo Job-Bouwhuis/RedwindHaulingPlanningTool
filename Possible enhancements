@@ -8,6 +8,8 @@ Possible enhancements:
         add a update button that downloads the source of that repo, and updates all json files the app is interested in
         Render planetary locations on a sphere
 
+    Multidropoff contract situations dont make sense yet
+        must be able to specify what locations a dropoff pick up from if more than 1 dropoff is specified
 
 
 
