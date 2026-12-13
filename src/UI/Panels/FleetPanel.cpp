@@ -87,6 +87,7 @@ FleetPanel::FleetPanel(QWidget *parent)
     auto *addShipButton = new QPushButton(tr("Add Ship"), this);
     auto *addPrefabButton = new QPushButton(tr("Add Ship Prefab…"), this);
     auto *savePrefabButton = new QPushButton(tr("Save Selected as Prefab…"), this);
+    auto *managePrefabsButton = new QPushButton(tr("Manage Prefabs…"), this);
     auto *quickAddButton = new QPushButton(tr("Ship Preview / Quick Add…"), this);
     auto *removeShipButton = new QPushButton(tr("Remove Ship"), this);
     auto *moveUpButton = new QPushButton(tr("Move Up"), this);
@@ -105,8 +106,9 @@ FleetPanel::FleetPanel(QWidget *parent)
     root->addLayout(shipActions);
 
     auto *shipActionsMore = new QHBoxLayout;
-    shipActionsMore->addWidget(savePrefabButton, 1);
-    shipActionsMore->addWidget(quickAddButton, 1);
+    shipActionsMore->addWidget(savePrefabButton);
+    shipActionsMore->addWidget(managePrefabsButton);
+    shipActionsMore->addWidget(quickAddButton);
     shipActionsMore->addWidget(capacitySummary_);
     root->addLayout(shipActionsMore);
 
@@ -156,6 +158,7 @@ FleetPanel::FleetPanel(QWidget *parent)
     connect(addShipButton, &QPushButton::clicked, this, [this] { addShip(); });
     connect(addPrefabButton, &QPushButton::clicked, this, [this] { addShipFromPrefab(); });
     connect(savePrefabButton, &QPushButton::clicked, this, [this] { saveSelectedShipAsPrefab(); });
+    connect(managePrefabsButton, &QPushButton::clicked, this, [this] { manageShipPrefabs(); });
     connect(quickAddButton, &QPushButton::clicked,
             this, [this] { showQuickAddDialog(); });
     connect(removeShipButton, &QPushButton::clicked, this, [this] { removeSelectedShip(); });
@@ -421,6 +424,115 @@ void FleetPanel::saveSelectedShipAsPrefab()
         return;
     }
     showStatus(tr("Saved %1 as a ship prefab.").arg(name));
+}
+
+void FleetPanel::manageShipPrefabs()
+{
+    std::string readError;
+    const auto prefabs = prefabStore_.list(&readError);
+    if (!readError.empty()) {
+        showStatus(fromUtf8(readError), true);
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Manage Ship Prefabs"));
+    dialog.resize(680, 360);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *table = new QTableWidget(static_cast<int>(prefabs.size()), 3, &dialog);
+    table->setHorizontalHeaderLabels({tr("Prefab name"), tr("Container slots"), tr("Average speed (100K km/s)")});
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    table->verticalHeader()->setVisible(false);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    for (std::size_t row = 0; row < prefabs.size(); ++row) {
+        const auto &prefab = prefabs[row];
+        auto *name = new QTableWidgetItem(fromUtf8(prefab.name));
+        name->setData(Qt::UserRole, fromUtf8(prefab.id));
+        table->setItem(static_cast<int>(row), 0, name);
+        auto *capacity = new QSpinBox(table);
+        capacity->setRange(1, std::numeric_limits<int>::max());
+        capacity->setValue(prefab.containerCapacity);
+        table->setCellWidget(static_cast<int>(row), 1, capacity);
+        auto *speed = new QDoubleSpinBox(table);
+        speed->setRange(0.01, 10000.0);
+        speed->setDecimals(2);
+        speed->setSingleStep(0.01);
+        speed->setValue(prefab.travelSpeed100kKmPerSec);
+        table->setCellWidget(static_cast<int>(row), 2, speed);
+    }
+    layout->addWidget(table, 1);
+
+    auto *buttons = new QHBoxLayout;
+    auto *deleteButton = new QPushButton(tr("Delete Selected"), &dialog);
+    auto *saveButton = new QPushButton(tr("Save Changes"), &dialog);
+    auto *closeButton = new QPushButton(tr("Close"), &dialog);
+    deleteButton->setEnabled(!prefabs.empty());
+    saveButton->setEnabled(!prefabs.empty());
+    buttons->addWidget(deleteButton);
+    buttons->addStretch(1);
+    buttons->addWidget(saveButton);
+    buttons->addWidget(closeButton);
+    layout->addLayout(buttons);
+
+    connect(deleteButton, &QPushButton::clicked, &dialog, [this, table, deleteButton, saveButton, &dialog] {
+        const int row = table->currentRow();
+        if (row < 0) return;
+        const auto *name = table->item(row, 0);
+        if (!name) return;
+        const QString prefabName = name->text();
+        const auto answer = QMessageBox::question(&dialog, tr("Delete ship prefab"),
+            tr("Delete the '%1' prefab? Ships already saved in fleets keep their current values.")
+                .arg(prefabName), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (answer != QMessageBox::Yes) return;
+        std::string error;
+        if (!prefabStore_.remove(toUtf8(name->data(Qt::UserRole).toString()), &error)) {
+            QMessageBox::warning(&dialog, tr("Could not delete prefab"), fromUtf8(error));
+            return;
+        }
+        table->removeRow(row);
+        deleteButton->setEnabled(table->rowCount() > 0);
+        saveButton->setEnabled(table->rowCount() > 0);
+        showStatus(tr("Deleted ship prefab '%1'. Refresh Event Mode prefabs if it was selected there.")
+            .arg(prefabName));
+    });
+    connect(saveButton, &QPushButton::clicked, &dialog, [this, table, &dialog] {
+        QStringList names;
+        for (int row = 0; row < table->rowCount(); ++row) {
+            const auto *name = table->item(row, 0);
+            if (!name || name->text().trimmed().isEmpty()) {
+                QMessageBox::warning(&dialog, tr("Invalid prefab"), tr("Every prefab needs a name."));
+                return;
+            }
+            const QString normalized = name->text().trimmed().toCaseFolded();
+            if (names.contains(normalized)) {
+                QMessageBox::warning(&dialog, tr("Duplicate prefab name"),
+                    tr("Each saved prefab needs a distinct name."));
+                return;
+            }
+            names.push_back(normalized);
+        }
+        for (int row = 0; row < table->rowCount(); ++row) {
+            const auto *name = table->item(row, 0);
+            const auto *capacity = qobject_cast<QSpinBox *>(table->cellWidget(row, 1));
+            const auto *speed = qobject_cast<QDoubleSpinBox *>(table->cellWidget(row, 2));
+            if (!name || !capacity || !speed) continue;
+            const pyro::core::ShipPrefab prefab{
+                toUtf8(name->data(Qt::UserRole).toString()), toUtf8(name->text().trimmed()),
+                capacity->value(), speed->value()};
+            std::string error;
+            if (!prefabStore_.save(prefab, &error)) {
+                QMessageBox::warning(&dialog, tr("Could not save prefabs"), fromUtf8(error));
+                return;
+            }
+        }
+        showStatus(tr("Saved ship prefab changes. Refresh Event Mode prefabs to update its selectors."));
+        dialog.accept();
+    });
+    connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+    dialog.exec();
 }
 
 void FleetPanel::addShipFromPrefab()

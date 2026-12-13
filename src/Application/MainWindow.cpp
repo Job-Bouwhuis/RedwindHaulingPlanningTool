@@ -111,13 +111,17 @@ MainWindow::MainWindow(QWidget *parent)
             [casualModePanel, eventModePanel, mapWidget, mapStatus](int index) {
                 if (index == 0) {
                     mapWidget->setRoutePlanLabel(QObject::tr("CASUAL ROUTES"));
+                    eventModePanel->deactivate();
                     casualModePanel->activate();
                     mapStatus->setText(QObject::tr("Casual Mode live routes"));
                 } else if (index == 1) {
                     mapWidget->setRoutePlanLabel(QObject::tr("EVENT TEAMS"));
+                    casualModePanel->deactivate();
                     eventModePanel->activate();
                     mapStatus->setText(QObject::tr("Event Mode team routes"));
                 } else {
+                    casualModePanel->deactivate();
+                    eventModePanel->deactivate();
                     mapWidget->setRoutePlanLabel(QObject::tr("PYRO SYSTEM"));
                     mapWidget->clearRoutePlan();
                     mapStatus->setText(QObject::tr("Pyro system map · coordinates are for display only"));

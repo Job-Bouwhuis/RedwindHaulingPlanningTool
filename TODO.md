@@ -53,6 +53,7 @@ The temporary station position editor is retained in the map widget but hidden b
 - [x] Add ship creation, removal, renaming, and reordering.
 - [x] Add positive container capacity editing and derived SCU display.
 - [x] Add profile create, duplicate, save, load, and delete actions.
+- [x] Add a prefab manager to rename, edit capacity/speed, and delete existing ship prefabs.
 - [x] Display total fleet capacity.
 - [x] Build and launch the updated UI on Linux.
 
@@ -63,6 +64,7 @@ The temporary station position editor is retained in the map widget but hidden b
 - [x] Implement wheel zoom, drag panning, station selection, and hover information.
 - [x] Implement fit-to-map.
 - [x] Render externally supplied route plans with directional arrows and distinct route colors.
+- [x] Use larger outlined arrowheads placed along route legs so direction remains clear against the route line.
 - [x] Show route distance labels only when data is available; clearly label unavailable legs.
 - [x] Retain the drag-to-place editor and JSON layout export behind a disabled-by-default code flag.
 - [x] Build and launch the map UI on Linux.
@@ -113,6 +115,7 @@ The temporary station position editor is retained in the map widget but hidden b
 
 - [x] Implement data-driven CasualMapRenderer independent of UI screenshots.
 - [x] Render all stations, assigned routes, route colors, arrows, and distance states.
+- [x] Use larger outlined arrowheads placed along event route legs.
 - [x] Include ship legend, starting locations, plan title, and fleet totals.
 - [x] Fit map contents to a high-resolution PNG canvas.
 - [x] Add an export preview and PNG file selection.
@@ -148,6 +151,8 @@ The temporary station position editor is retained in the map widget but hidden b
 - [x] Recalculate assignments automatically as pickup and dropoff counts change.
 - [x] Respect the per-team station limit when combined team capacity can cover all pickup stations; relax it when needed to assign all work.
 - [x] Balance work across teams, then optimize route order using stored station distances and eligible shared dropoff locations.
+- [x] Include the existing hidden box-size and boxes-per-contract estimates in event assignment scoring: balance estimated return time, steer larger estimated pickup loads toward larger ships, and penalize estimated loads beyond ship capacity.
+- [x] Let each event team set its box-monkey count and per-stop cargo-handling allowance (default five minutes); subtract one minute per monkey and 30 seconds for the pilot only below three monkeys, then add the separate pilot-skill stop bias.
 - [x] Track task completion/undo and show each team's status.
 - [x] Render team routes with distinct colors on the shared in-app map and highlight the selected team.
 - [x] Show unassigned work and routing warnings.

@@ -44,10 +44,20 @@ const pyro::core::Station *findStation(const pyro::core::EntityId &id)
     return nullptr;
 }
 
-QPointF arrowPoint(const QPointF &tip, const QPointF &direction, double along, double across)
+void drawArrowHead(QPainter &painter, const QPointF &start, const QPointF &end, const QColor &color)
 {
+    const QLineF line(start, end);
+    if (line.length() < 20.0) return;
+    const QPointF direction = (end - start) / line.length();
     const QPointF normal{-direction.y(), direction.x()};
-    return tip - direction * along + normal * across;
+    const QPointF tip = line.pointAt(0.58);
+    const double length = std::min(24.0, std::max(14.0, line.length() * 0.28));
+    const double halfWidth = length * 0.52;
+    const QPointF base = tip - direction * length;
+    const QPolygonF arrow{tip, base + normal * halfWidth, base - normal * halfWidth};
+    painter.setBrush(color.lighter(155));
+    painter.setPen(QPen(QColor{2, 8, 14, 240}, 3.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPolygon(arrow);
 }
 
 } // namespace
@@ -417,13 +427,7 @@ void PyroMapWidget::drawRoutePlan(QPainter &painter) const
             }
             painter.setPen(QPen(legColor, highlighted ? 2.8 : 1.4, Qt::SolidLine, Qt::RoundCap));
             painter.drawLine(line);
-            const QPointF direction = (end - start) / line.length();
-            const QPointF tip = end - direction * 13.0;
-            QPolygonF arrow{tip, arrowPoint(tip, direction, 12.0, 5.0),
-                            arrowPoint(tip, direction, 12.0, -5.0)};
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(legColor);
-            painter.drawPolygon(arrow);
+            drawArrowHead(painter, start, end, legColor);
 
             const auto distance = distances.distanceBetween(from->id, to->id);
             const QString label = distance

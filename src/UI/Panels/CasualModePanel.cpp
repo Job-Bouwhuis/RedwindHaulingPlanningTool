@@ -111,7 +111,7 @@ CasualModePanel::CasualModePanel(ContractPanel *contractPanel,
     optimizationTimer_->setSingleShot(true);
     optimizationTimer_->setInterval(160);
     connect(optimizationTimer_, &QTimer::timeout, this, [this] {
-        if (selectedFleet_ && contractPanel_->contractSet().totalCount() > 0) {
+        if (active_ && selectedFleet_ && contractPanel_->contractSet().totalCount() > 0) {
             optimizeRoutes();
         }
     });
@@ -244,18 +244,26 @@ void CasualModePanel::optimizeRoutes()
 
 void CasualModePanel::scheduleOptimization()
 {
-    if (selectedFleet_ && contractPanel_->contractSet().totalCount() > 0) {
+    if (active_ && selectedFleet_ && contractPanel_->contractSet().totalCount() > 0) {
         optimizationTimer_->start();
     }
 }
 
 void CasualModePanel::activate()
 {
+    active_ = true;
     if (result_) {
         mapWidget_->setRoutePlan(result_->routePlan);
     } else {
         mapWidget_->clearRoutePlan();
+        scheduleOptimization();
     }
+}
+
+void CasualModePanel::deactivate()
+{
+    active_ = false;
+    optimizationTimer_->stop();
 }
 
 void CasualModePanel::renderPlan()
@@ -432,8 +440,10 @@ void CasualModePanel::invalidatePlan()
         return;
     }
     result_.reset();
-    mapWidget_->clearRoutePlan();
-    mapWidget_->setHighlightedShipId({});
+    if (active_) {
+        mapWidget_->clearRoutePlan();
+        mapWidget_->setHighlightedShipId({});
+    }
     renderPlan();
     showStatus(tr("Updating route as inputs change…"));
     scheduleOptimization();

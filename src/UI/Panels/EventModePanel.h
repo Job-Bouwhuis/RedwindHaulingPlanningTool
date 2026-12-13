@@ -32,13 +32,15 @@ public:
 
 public slots:
     void activate();
+    void deactivate();
     void refreshProfiles();
     void contractsChanged();
 
 private:
     void rebuildTeamsFromTable();
     void appendTeamRow(const QString &lead = {}, const QString &owner = {},
-                       const QString &prefabId = {}, double stopoverBiasMinutes = 0.0);
+                       const QString &prefabId = {}, double stopoverBiasMinutes = 0.0,
+                       int boxMonkeyCount = 0, double cargoHandlingMinutesPerStop = 5.0);
     void refreshSavedEvents();
     void saveEventProfile();
     void loadEventProfile();
@@ -62,6 +64,7 @@ private:
     std::optional<pyro::core::EventOptimizationResult> result_;
     QTimer *optimizationTimer_ = nullptr;
     bool loadingTasks_ = false;
+    bool active_ = false;
 
     QTableWidget *teamConfigTable_ = nullptr;
     QLineEdit *eventName_ = nullptr;

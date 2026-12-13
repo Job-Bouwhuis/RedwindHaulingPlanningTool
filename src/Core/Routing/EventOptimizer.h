@@ -18,12 +18,18 @@ struct EventOptimizationResult {
     std::vector<std::string> warnings;
 };
 
+struct EventCargoEstimate {
+    int maxBoxSizeScu = 32;
+    int boxesPerContract = 3;
+};
+
 class EventOptimizer final {
 public:
     [[nodiscard]] EventOptimizationResult assignInitial(
         const Event &event,
         const EventRound &round,
-        const DistanceMatrix &distances) const;
+        const DistanceMatrix &distances,
+        EventCargoEstimate cargoEstimate = {}) const;
 
     [[nodiscard]] EventOptimizationResult reassignAvailableTeam(
         const Event &event,
