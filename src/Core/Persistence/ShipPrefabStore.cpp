@@ -56,7 +56,9 @@ std::vector<ShipPrefab> ShipPrefabStore::list(std::string *error) const
             || capacity.toInt() < 1) continue;
         const double speedValue = speed.isDouble() ? speed.toDouble() : 0.0;
         if (!std::isfinite(speedValue) || speedValue < 0.0) continue;
-        result.push_back({str(id.toString()), str(name.toString()), capacity.toInt(), speedValue});
+        result.push_back({str(id.toString()), str(name.toString()), capacity.toInt(), speedValue,
+                          str(obj.value(QStringLiteral("sourceUuid")).toString()),
+                          str(obj.value(QStringLiteral("sourceClassName")).toString())});
     }
     return result;
 }
@@ -86,7 +88,9 @@ bool ShipPrefabStore::save(const ShipPrefab &prefab, std::string *error) const
         array.append(QJsonObject{{QStringLiteral("id"), qstr(entry.id)},
                                  {QStringLiteral("name"), qstr(entry.name)},
                                  {QStringLiteral("containerCapacity"), entry.containerCapacity},
-                                 {QStringLiteral("travelSpeed100kKmPerSec"), entry.travelSpeed100kKmPerSec}});
+                                 {QStringLiteral("travelSpeed100kKmPerSec"), entry.travelSpeed100kKmPerSec},
+                                 {QStringLiteral("sourceUuid"), qstr(entry.sourceUuid)},
+                                 {QStringLiteral("sourceClassName"), qstr(entry.sourceClassName)}});
     }
     QSaveFile file(filePath_);
     if (!file.open(QIODevice::WriteOnly)) {
@@ -115,7 +119,9 @@ bool ShipPrefabStore::remove(const EntityId &id, std::string *error) const
         array.append(QJsonObject{{QStringLiteral("id"), qstr(entry.id)},
                                  {QStringLiteral("name"), qstr(entry.name)},
                                  {QStringLiteral("containerCapacity"), entry.containerCapacity},
-                                 {QStringLiteral("travelSpeed100kKmPerSec"), entry.travelSpeed100kKmPerSec}});
+                                 {QStringLiteral("travelSpeed100kKmPerSec"), entry.travelSpeed100kKmPerSec},
+                                 {QStringLiteral("sourceUuid"), qstr(entry.sourceUuid)},
+                                 {QStringLiteral("sourceClassName"), qstr(entry.sourceClassName)}});
     }
     QSaveFile file(filePath_);
     if (!file.open(QIODevice::WriteOnly)) { if (error) *error = str(file.errorString()); return false; }

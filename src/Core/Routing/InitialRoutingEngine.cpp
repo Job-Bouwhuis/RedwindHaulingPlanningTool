@@ -108,15 +108,18 @@ SingleShipRouteResult InitialRoutingEngine::calculateSingleShipRoute(
             if (!distances.containsStationId(stationId)) {
                 continue;
             }
-            const auto legDistance = distances.distanceBetween(currentStationId, stationId);
-            if (!legDistance) {
+            const auto legRoute = distances.calculateRouteDistance({currentStationId, stationId});
+            const auto legDistance = legRoute.totalGm;
+            const bool connectedUnknownJump = !legDistance && legRoute.jumpgateCount > 0;
+            if (!legDistance && !connectedUnknownJump) {
                 continue;
             }
             constexpr double TieTolerance = 1e-9;
-            if (!nearestStationId || *legDistance < nearestDistance - TieTolerance
-                || (std::abs(*legDistance - nearestDistance) <= TieTolerance
+            const double comparisonDistance = legDistance.value_or(std::numeric_limits<double>::infinity());
+            if (!nearestStationId || comparisonDistance < nearestDistance - TieTolerance
+                || (std::abs(comparisonDistance - nearestDistance) <= TieTolerance
                     && stationId < *nearestStationId)) {
-                nearestDistance = *legDistance;
+                nearestDistance = comparisonDistance;
                 nearestStationId = stationId;
             }
         }
@@ -143,7 +146,7 @@ SingleShipRouteResult InitialRoutingEngine::calculateSingleShipRoute(
         if (assigned == assignedContracts.end()) {
             continue;
         }
-        result.route.stops.push_back({stationId, assigned->second});
+        result.route.stops.push_back({stationId, assigned->second, RouteStopKind::Pickup, {}});
         result.assignedContractCount += assigned->second;
     }
 

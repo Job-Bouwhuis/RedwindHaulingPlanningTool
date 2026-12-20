@@ -8,6 +8,7 @@
 #include <QLineF>
 #include <QPainter>
 #include <QPolygonF>
+#include <QStringList>
 
 #include <algorithm>
 
@@ -249,11 +250,16 @@ QImage CasualMapRenderer::render(const pyro::core::Fleet &fleet,
             const auto *station = findStation(stop.stationId);
             const QString name = station ? QString::fromStdString(station->name)
                                          : QString::fromStdString(stop.stationId);
-            const QString description = stop.kind == pyro::core::RouteStopKind::Pickup
+            QString description = stop.kind == pyro::core::RouteStopKind::Pickup
                 ? QStringLiteral("Pick up %1 contracts at %2")
                       .arg(stop.assignedContractCount).arg(name)
                 : QStringLiteral("Drop off %1 pickup contracts at %2")
                       .arg(stop.assignedContractCount).arg(name);
+            if (!stop.contractIds.empty()) {
+                QStringList ids;
+                for (const auto &id : stop.contractIds) ids.push_back(QString::fromStdString(id));
+                description += QStringLiteral(" · %1").arg(ids.join(QStringLiteral(", ")));
+            }
             painter.drawText(QRectF(legendBounds.left() + 96, y, legendBounds.width() - 122, 25),
                              Qt::AlignLeft | Qt::AlignVCenter,
                              QStringLiteral("%1. %2").arg(stopIndex + 1).arg(description));

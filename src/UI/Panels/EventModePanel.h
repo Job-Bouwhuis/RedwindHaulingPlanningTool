@@ -1,12 +1,14 @@
 #pragma once
 
 #include "Core/Models/Models.h"
+#include "Core/World/DistanceMatrix.h"
 #include "Core/Persistence/ShipPrefabStore.h"
 #include "Core/Routing/EventOptimizer.h"
 
 #include <QWidget>
 
 #include <optional>
+#include <memory>
 
 class QCheckBox;
 class QComboBox;
@@ -35,6 +37,8 @@ public slots:
     void deactivate();
     void refreshProfiles();
     void contractsChanged();
+    void setDistanceMatrix(std::shared_ptr<const pyro::core::DistanceMatrix> distances);
+    void refreshWorldLocations();
 
 private:
     void rebuildTeamsFromTable();
@@ -57,6 +61,7 @@ private:
 
     ContractPanel *contractPanel_ = nullptr;
     PyroMapWidget *mapWidget_ = nullptr;
+    std::shared_ptr<const pyro::core::DistanceMatrix> distances_;
     pyro::core::ShipPrefabStore prefabStore_;
     pyro::core::EventOptimizer optimizer_;
     pyro::core::Event event_;

@@ -31,6 +31,8 @@ add_executable(pyro_logistics_planner WIN32
     src/Application/MainWindow.h
     src/Core/World/WorldDataService.cpp
     src/Core/World/WorldDataService.h
+    src/Core/World/SourceCatalogReader.cpp
+    src/Core/World/SourceCatalogReader.h
     resources.qrc
     src/UI/Panels/CasualModePanel.cpp
     src/UI/Panels/CasualModePanel.h
@@ -42,6 +44,8 @@ add_executable(pyro_logistics_planner WIN32
     src/UI/Panels/EventModePanel.h
     src/UI/Map/PyroMapWidget.cpp
     src/UI/Map/PyroMapWidget.h
+    src/UI/Map/PlanetaryBodyView.cpp
+    src/UI/Map/PlanetaryBodyView.h
 )
 set_target_properties(pyro_logistics_planner PROPERTIES OUTPUT_NAME redwind_contract_planner)
 

@@ -9,6 +9,9 @@
 
 namespace pyro::core {
 
+inline constexpr double JumpgateTravelDistanceGm = 15.0;
+inline constexpr double JumpgateEntryTimeMinutes = 2.0;
+
 enum class WorldLocationKind {
     Star,
     Planet,

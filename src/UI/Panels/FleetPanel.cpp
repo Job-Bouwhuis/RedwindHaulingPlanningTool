@@ -173,6 +173,11 @@ FleetPanel::FleetPanel(QWidget *parent)
     showStatus(tr("Create a fleet or load a saved profile."));
 }
 
+void FleetPanel::setSourceShips(const std::vector<pyro::core::SourceShip> &ships)
+{
+    sourceShips_ = ships;
+}
+
 void FleetPanel::refreshProfiles()
 {
     const QSignalBlocker blocker(profileSelector_);
@@ -413,13 +418,31 @@ void FleetPanel::saveSelectedShipAsPrefab()
     }
     readShipsFromTable();
     const auto &ship = activeFleet_.ships[static_cast<std::size_t>(row)];
+    if (sourceShips_.empty()) {
+        showStatus(tr("Update Game Data before saving a source-backed ship prefab."), true);
+        return;
+    }
+    QStringList choices;
+    for (const auto &sourceShip : sourceShips_)
+        choices.push_back(tr("%1 · %2").arg(fromUtf8(sourceShip.name), fromUtf8(sourceShip.className)));
     bool accepted = false;
-    const QString name = QInputDialog::getText(this, tr("Save Ship Prefab"), tr("Prefab name"),
-        QLineEdit::Normal, fromUtf8(ship.name), &accepted).trimmed();
-    if (!accepted || name.isEmpty()) return;
+    const QString choice = QInputDialog::getItem(this, tr("Save Ship Prefab"),
+        tr("Upstream ship model"), choices, 0, false, &accepted);
+    if (!accepted) return;
+    const int selected = choices.indexOf(choice);
+    if (selected < 0) return;
+    const auto &sourceShip = sourceShips_[static_cast<std::size_t>(selected)];
+    std::string readError;
+    auto prefabs = prefabStore_.list(&readError);
+    if (!readError.empty()) { showStatus(fromUtf8(readError), true); return; }
+    const auto existing = std::find_if(prefabs.begin(), prefabs.end(), [&](const auto &prefab) {
+        return prefab.sourceUuid == sourceShip.sourceUuid;
+    });
+    const QString name = fromUtf8(sourceShip.name);
     std::string error;
-    if (!prefabStore_.save({newEntityId(), toUtf8(name), ship.containerCapacity,
-                            ship.travelSpeed100kKmPerSec}, &error)) {
+    const auto prefabId = existing == prefabs.end() ? newEntityId() : existing->id;
+    if (!prefabStore_.save({prefabId, toUtf8(name), ship.containerCapacity,
+                            ship.travelSpeed100kKmPerSec, sourceShip.sourceUuid, sourceShip.className}, &error)) {
         showStatus(fromUtf8(error), true);
         return;
     }
@@ -450,6 +473,7 @@ void FleetPanel::manageShipPrefabs()
     for (std::size_t row = 0; row < prefabs.size(); ++row) {
         const auto &prefab = prefabs[row];
         auto *name = new QTableWidgetItem(fromUtf8(prefab.name));
+        name->setFlags(name->flags() & ~Qt::ItemIsEditable);
         name->setData(Qt::UserRole, fromUtf8(prefab.id));
         table->setItem(static_cast<int>(row), 0, name);
         auto *capacity = new QSpinBox(table);
@@ -498,7 +522,7 @@ void FleetPanel::manageShipPrefabs()
         showStatus(tr("Deleted ship prefab '%1'. Refresh Event Mode prefabs if it was selected there.")
             .arg(prefabName));
     });
-    connect(saveButton, &QPushButton::clicked, &dialog, [this, table, &dialog] {
+    connect(saveButton, &QPushButton::clicked, &dialog, [this, table, &dialog, &prefabs] {
         QStringList names;
         for (int row = 0; row < table->rowCount(); ++row) {
             const auto *name = table->item(row, 0);
@@ -521,7 +545,8 @@ void FleetPanel::manageShipPrefabs()
             if (!name || !capacity || !speed) continue;
             const pyro::core::ShipPrefab prefab{
                 toUtf8(name->data(Qt::UserRole).toString()), toUtf8(name->text().trimmed()),
-                capacity->value(), speed->value()};
+                capacity->value(), speed->value(), prefabs[static_cast<std::size_t>(row)].sourceUuid,
+                prefabs[static_cast<std::size_t>(row)].sourceClassName};
             std::string error;
             if (!prefabStore_.save(prefab, &error)) {
                 QMessageBox::warning(&dialog, tr("Could not save prefabs"), fromUtf8(error));

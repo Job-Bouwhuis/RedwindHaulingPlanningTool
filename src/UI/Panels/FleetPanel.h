@@ -3,6 +3,7 @@
 #include "Core/Models/Models.h"
 #include "Core/Persistence/FleetProfileStore.h"
 #include "Core/Persistence/ShipPrefabStore.h"
+#include "Core/World/SourceDataModels.h"
 
 #include <QWidget>
 
@@ -20,6 +21,7 @@ class FleetPanel final : public QWidget
 
 public:
     explicit FleetPanel(QWidget *parent = nullptr);
+    void setSourceShips(const std::vector<pyro::core::SourceShip> &ships);
 
 private:
     void refreshProfiles();
@@ -50,6 +52,7 @@ private:
 
     pyro::core::FleetProfileStore profileStore_;
     pyro::core::ShipPrefabStore prefabStore_;
+    std::vector<pyro::core::SourceShip> sourceShips_;
     pyro::core::Fleet activeFleet_;
     bool dirty_ = false;
     bool activeFleetIsSaved_ = false;

@@ -1,10 +1,13 @@
 #include "Core/Routing/EventOptimizer.h"
 
 #include "Core/Models/Validation.h"
+#include "Core/World/WorldModel.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
+#include <set>
 #include <tuple>
 
 namespace pyro::core {
@@ -66,6 +69,33 @@ std::optional<double> routeDistance(const std::optional<EntityId> &start,
     if (destinations.empty()) calculate(std::nullopt);
     else for (const auto &destination : destinations) calculate(destination);
     return best;
+}
+
+std::size_t routeJumpgateCount(const std::optional<EntityId> &start,
+                               const std::vector<EntityId> &stops,
+                               const DistanceMatrix &distances,
+                               const ContractSet &dropoffs)
+{
+    std::vector<EntityId> destinations;
+    for (const auto &[stationId, count] : dropoffs.countsByStation) {
+        if (count > 0 && distances.containsStationId(stationId)) destinations.push_back(stationId);
+    }
+    std::size_t bestCount = 0;
+    std::optional<double> bestDistance;
+    auto calculate = [&](const std::optional<EntityId> &destination) {
+        std::vector<EntityId> sequence;
+        if (start) sequence.push_back(*start);
+        sequence.insert(sequence.end(), stops.begin(), stops.end());
+        if (destination) sequence.push_back(*destination);
+        const auto route = distances.calculateRouteDistance(sequence);
+        if (route.totalGm && (!bestDistance || *route.totalGm < *bestDistance)) {
+            bestDistance = route.totalGm;
+            bestCount = route.jumpgateCount;
+        }
+    };
+    if (destinations.empty()) calculate(std::nullopt);
+    else for (const auto &destination : destinations) calculate(destination);
+    return bestCount;
 }
 
 std::vector<EntityId> improveRouteOrder(std::vector<EntityId> stops,
@@ -183,7 +213,9 @@ std::optional<double> estimatedReturnMinutes(const Event &event,
         [&](const auto &entry) { return entry.second > 0 && distances.containsStationId(entry.first); });
     const double flightMinutes = *distance / (4.5 * ship->travelSpeed100kKmPerSec);
     const double stopCount = static_cast<double>(activeStops.size() + (hasDropoff ? 1 : 0));
-    return flightMinutes + estimatedExtraMinutesPerStop(team) * stopCount;
+    const auto jumpgates = routeJumpgateCount(teamStart(team, state), activeStops, distances, dropoffs);
+    return flightMinutes + estimatedExtraMinutesPerStop(team) * stopCount
+        + static_cast<double>(jumpgates) * JumpgateEntryTimeMinutes;
 }
 
 std::pair<double, double> assignmentBalanceCost(
@@ -502,6 +534,15 @@ EventOptimizationResult EventOptimizer::assignInitial(
         result.round.teams.try_emplace(team.id);
     }
     auto remaining = calculateUnclaimed(result.round);
+    std::map<EntityId, std::vector<const Contract *>> contractsByPickup;
+    std::set<EntityId> alreadyAssignedIds;
+    for (const auto &contract : result.round.contractAvailability.identifiedContracts)
+        contractsByPickup[contract.stationId].push_back(&contract);
+    for (const auto &[teamId, state] : result.round.teams) {
+        (void)teamId;
+        for (const auto &task : state.tasks)
+            alreadyAssignedIds.insert(task.contractIds.begin(), task.contractIds.end());
+    }
     std::size_t totalClaimCapacity = 0;
     for (const auto &team : event.teams) {
         if (!team.shipIds.empty()) {
@@ -537,6 +578,25 @@ EventOptimizationResult EventOptimizer::assignInitial(
                     })) {
                     continue;
                 }
+                std::set<EntityId> activeDropoffs;
+                for (const auto &task : state.tasks) {
+                    for (const auto &id : task.contractIds) {
+                        const auto found = std::find_if(result.round.contractAvailability.identifiedContracts.begin(),
+                            result.round.contractAvailability.identifiedContracts.end(),
+                            [&](const Contract &contract) { return contract.id == id; });
+                        if (found != result.round.contractAvailability.identifiedContracts.end()
+                            && !found->dropoffStationId.empty()) activeDropoffs.insert(found->dropoffStationId);
+                    }
+                }
+                const auto stationContracts = contractsByPickup.find(stationId);
+                if (stationContracts != contractsByPickup.end()) {
+                    for (const auto *contract : stationContracts->second) {
+                        if (alreadyAssignedIds.contains(contract->id) || contract->dropoffStationId.empty()) continue;
+                        activeDropoffs.insert(contract->dropoffStationId);
+                        if (activeDropoffs.size() > 2) break;
+                    }
+                }
+                if (activeDropoffs.size() > 2) continue;
                 if (!event.sharedStationAccess && owners != result.round.stationClaimOwners.end()
                     && std::any_of(owners->second.begin(), owners->second.end(),
                                    [&](const EntityId &owner) { return owner != team.id; })) {
@@ -623,7 +683,17 @@ EventOptimizationResult EventOptimizer::assignInitial(
             }
             ++activeIndex;
         }
-        state.tasks.insert(taskPosition, EventTask{best->stationId, count, false});
+        std::vector<EntityId> selectedIds;
+        const auto stationContracts = contractsByPickup.find(best->stationId);
+        if (stationContracts != contractsByPickup.end()) {
+            for (const auto *contract : stationContracts->second) {
+                if (alreadyAssignedIds.contains(contract->id)) continue;
+                selectedIds.push_back(contract->id);
+                alreadyAssignedIds.insert(contract->id);
+                if (static_cast<int>(selectedIds.size()) >= count) break;
+            }
+        }
+        state.tasks.insert(taskPosition, EventTask{best->stationId, count, false, std::move(selectedIds)});
         if (state.progress == TeamProgressState::Waiting) {
             state.progress = TeamProgressState::Assigned;
         }
@@ -718,7 +788,7 @@ EventOptimizationResult EventOptimizer::reassignAvailableTeam(
     }
 
     const int count = unclaimed.at(*bestStation);
-    state.tasks.push_back({*bestStation, count, false});
+    state.tasks.push_back({*bestStation, count, false, {}});
     if (!state.currentStationId && current) {
         state.currentStationId = current;
     }
@@ -740,6 +810,20 @@ EventOptimizationResult EventOptimizer::refresh(
     result.routePlan.unassignedContractsByStation = result.unclaimedContractsByStation;
     result.routePlan.warnings = result.warnings;
 
+    std::map<EntityId, std::vector<const Contract *>> contractsByPickup;
+    std::set<EntityId> usedContractIds;
+    for (const auto &[teamId, state] : round.teams) {
+        (void)teamId;
+        for (const auto &task : state.tasks)
+            usedContractIds.insert(task.contractIds.begin(), task.contractIds.end());
+    }
+    for (const auto &contract : round.contractAvailability.identifiedContracts)
+        contractsByPickup[contract.stationId].push_back(&contract);
+    std::map<EntityId, std::size_t> nextContractByPickup;
+    std::map<EntityId, const Contract *> contractsById;
+    for (const auto &contract : round.contractAvailability.identifiedContracts)
+        contractsById[contract.id] = &contract;
+
     for (const auto &team : event.teams) {
         if (team.shipIds.empty()) {
             continue;
@@ -748,20 +832,70 @@ EventOptimizationResult EventOptimizer::refresh(
         if (statePosition == round.teams.end()) {
             continue;
         }
-        const auto &state = statePosition->second;
+        auto &state = result.round.teams[team.id];
         std::vector<RouteStop> stops;
-        for (const auto &task : state.tasks) {
+        std::map<EntityId, int> identifiedAssignedAtPickup;
+        for (auto &task : state.tasks) {
+            auto &next = nextContractByPickup[task.stationId];
+            const auto contracts = contractsByPickup.find(task.stationId);
+            while (contracts != contractsByPickup.end()
+                   && next < contracts->second.size()
+                   && static_cast<int>(task.contractIds.size()) < task.assignedContractCount) {
+                const auto *contract = contracts->second[next++];
+                if (!usedContractIds.contains(contract->id)) {
+                    task.contractIds.push_back(contract->id);
+                    usedContractIds.insert(contract->id);
+                }
+            }
             if (!task.completed) {
-                stops.push_back({task.stationId, task.assignedContractCount});
+                identifiedAssignedAtPickup[task.stationId] += static_cast<int>(task.contractIds.size());
+                stops.push_back({task.stationId, task.assignedContractCount,
+                                 RouteStopKind::Pickup, task.contractIds});
             }
         }
         if (stops.empty() && state.tasks.empty()) {
             continue;
         }
+        std::map<EntityId, std::vector<EntityId>> explicitDropoffs;
+        for (const auto &task : state.tasks) {
+            for (const auto &contractId : task.contractIds) {
+                const auto contract = contractsById.find(contractId);
+                if (contract != contractsById.end() && !contract->second->dropoffStationId.empty())
+                    explicitDropoffs[contract->second->dropoffStationId].push_back(contractId);
+            }
+        }
+        for (const auto &[stationId, ids] : explicitDropoffs)
+            stops.push_back({stationId, static_cast<int>(ids.size()), RouteStopKind::Dropoff, ids});
+
+        const int identifiedCount = std::accumulate(identifiedAssignedAtPickup.begin(),
+            identifiedAssignedAtPickup.end(), 0, [](int total, const auto &entry) { return total + entry.second; });
+        int anonymousCount = 0;
+        for (const auto &task : state.tasks)
+            if (!task.completed) anonymousCount += std::max(0, task.assignedContractCount);
+        anonymousCount = std::max(0, anonymousCount - identifiedCount);
+
         std::optional<EntityId> bestDropoff;
         double bestDropoffDistance = std::numeric_limits<double>::infinity();
-        for (const auto &[stationId, count] : round.dropoffAvailability.countsByStation) {
-            if (count <= 0 || !distances.containsStationId(stationId)) continue;
+        if (anonymousCount > 0 && !explicitDropoffs.empty()) {
+            // Anonymous cargo shares one of the already selected destinations so the
+            // route never carries a third distinct destination at the same time.
+            for (const auto &[stationId, ids] : explicitDropoffs) {
+                (void)ids;
+                std::vector<EntityId> sequence;
+                if (state.currentStationId) sequence.push_back(*state.currentStationId);
+                else if (team.startingStationId) sequence.push_back(*team.startingStationId);
+                for (const auto &stop : stops) sequence.push_back(stop.stationId);
+                sequence.push_back(stationId);
+                const auto distance = distances.calculateRouteDistance(sequence);
+                if (distance.totalGm && *distance.totalGm < bestDropoffDistance) {
+                    bestDropoff = stationId;
+                    bestDropoffDistance = *distance.totalGm;
+                }
+            }
+        }
+        if (anonymousCount > 0 && explicitDropoffs.empty()) for (const auto &[stationId, count] : round.dropoffAvailability.countsByStation) {
+            if (count <= 0 || !distances.containsStationId(stationId)
+                || explicitDropoffs.contains(stationId)) continue;
             std::vector<EntityId> sequence;
             if (state.currentStationId) sequence.push_back(*state.currentStationId);
             else if (team.startingStationId) sequence.push_back(*team.startingStationId);
@@ -773,7 +907,7 @@ EventOptimizationResult EventOptimizer::refresh(
                 bestDropoffDistance = *distance.totalGm;
             }
         }
-        if (bestDropoff) stops.push_back({*bestDropoff, 0, RouteStopKind::Dropoff});
+        if (bestDropoff) stops.push_back({*bestDropoff, anonymousCount, RouteStopKind::Dropoff, {}});
         if (stops.empty()) {
             continue;
         }
@@ -796,7 +930,8 @@ EventOptimizationResult EventOptimizer::refresh(
                 const double flightMinutes = *distance.totalGm
                     / (4.5 * ship->travelSpeed100kKmPerSec);
                 result.teamEstimatedReturnMinutes[team.id] = flightMinutes
-                    + estimatedExtraMinutesPerStop(team) * static_cast<double>(stops.size());
+                    + estimatedExtraMinutesPerStop(team) * static_cast<double>(stops.size())
+                    + static_cast<double>(distance.jumpgateCount) * JumpgateEntryTimeMinutes;
             }
         }
         // The first team vessel represents this team's shared route on the map.

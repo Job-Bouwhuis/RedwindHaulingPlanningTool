@@ -19,6 +19,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QStringList>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QTimer>
@@ -40,9 +41,9 @@ std::string toUtf8(const QString &value)
     return value.toUtf8().toStdString();
 }
 
-QString stationName(const pyro::core::EntityId &stationId)
+QString stationName(const pyro::core::EntityId &stationId, const ContractPanel *contracts)
 {
-    for (const auto &station : pyro::core::pyroStations()) {
+    for (const auto &station : contracts->stations()) {
         if (station.id == stationId) {
             return fromUtf8(station.name);
         }
@@ -133,6 +134,17 @@ CasualModePanel::CasualModePanel(ContractPanel *contractPanel,
     refreshProfiles();
 }
 
+void CasualModePanel::setDistanceMatrix(std::shared_ptr<const pyro::core::DistanceMatrix> distances)
+{
+    distances_ = std::move(distances);
+    scheduleOptimization();
+}
+
+void CasualModePanel::refreshWorldLocations()
+{
+    renderManualStarts();
+}
+
 void CasualModePanel::refreshProfiles()
 {
     const auto previousId = profileSelector_->currentData().toString();
@@ -192,7 +204,7 @@ void CasualModePanel::renderManualStarts()
     manualStartsTable_->clearContents();
     const std::size_t shipCount = selectedFleet_ ? selectedFleet_->ships.size() : 0;
     manualStartsTable_->setRowCount(static_cast<int>(shipCount));
-    const auto &stations = pyro::core::pyroStations();
+    const auto &stations = contractPanel_->stations();
 
     for (std::size_t index = 0; index < shipCount; ++index) {
         const auto &ship = selectedFleet_->ships[index];
@@ -233,7 +245,7 @@ void CasualModePanel::optimizeRoutes()
         contractPanel_->maxBoxSizeScu(), contractPanel_->estimatedBoxesPerContract(),
     };
     const pyro::core::CasualFleetOptimizer optimizer;
-    result_ = optimizer.optimize(request, pyro::core::pyroDistanceMatrix());
+    result_ = optimizer.optimize(request, distances_ ? *distances_ : pyro::core::pyroDistanceMatrix());
     mapWidget_->setRoutePlan(result_->routePlan);
     renderPlan();
     showStatus(result_->isComplete()
@@ -311,7 +323,7 @@ void CasualModePanel::renderPlan()
 
     QStringList unassigned;
     for (const auto &[stationId, count] : result_->routePlan.unassignedContractsByStation) {
-        unassigned.push_back(tr("%1: %2").arg(stationName(stationId)).arg(count));
+        unassigned.push_back(tr("%1: %2").arg(stationName(stationId, contractPanel_)).arg(count));
     }
     unassignedLabel_->setText(unassigned.isEmpty()
         ? tr("Unassigned contracts: none")
@@ -421,15 +433,20 @@ void CasualModePanel::showRouteDetails(int row)
     }
     QStringList lines;
     lines.push_back(tr("Start: %1").arg(route->route.startingStationId
-        ? stationName(*route->route.startingStationId) : tr("not set")));
+        ? stationName(*route->route.startingStationId, contractPanel_) : tr("not set")));
     for (std::size_t index = 0; index < route->route.stops.size(); ++index) {
         const auto &stop = route->route.stops[index];
         const auto stopDescription = stop.kind == pyro::core::RouteStopKind::Pickup
             ? tr("Pick up %1 contracts at %2")
-                  .arg(stop.assignedContractCount).arg(stationName(stop.stationId))
+                  .arg(stop.assignedContractCount).arg(stationName(stop.stationId, contractPanel_))
             : tr("Drop off %1 pickup contracts at %2")
-                  .arg(stop.assignedContractCount).arg(stationName(stop.stationId));
+                  .arg(stop.assignedContractCount).arg(stationName(stop.stationId, contractPanel_));
         lines.push_back(tr("%1. %2").arg(index + 1).arg(stopDescription));
+        if (!stop.contractIds.empty()) {
+            QStringList ids;
+            for (const auto &id : stop.contractIds) ids.push_back(fromUtf8(id));
+            lines.push_back(tr("   Contracts: %1").arg(ids.join(", ")));
+        }
     }
     const auto distance = result_->individualDistancesGm.find(shipId);
     lines.push_back(tr("Route distance: %1").arg(distance == result_->individualDistancesGm.end()

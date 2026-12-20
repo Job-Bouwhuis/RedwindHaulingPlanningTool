@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Models/Models.h"
+#include "Core/World/DistanceMatrix.h"
 #include "Core/Persistence/FleetProfileStore.h"
 #include "Core/Routing/CasualFleetOptimizer.h"
 
@@ -34,6 +35,8 @@ public slots:
     void invalidatePlan();
     void activate();
     void deactivate();
+    void setDistanceMatrix(std::shared_ptr<const pyro::core::DistanceMatrix> distances);
+    void refreshWorldLocations();
 
 private:
     void loadSelectedFleet();
@@ -47,6 +50,7 @@ private:
 
     ContractPanel *contractPanel_ = nullptr;
     PyroMapWidget *mapWidget_ = nullptr;
+    std::shared_ptr<const pyro::core::DistanceMatrix> distances_;
     pyro::core::FleetProfileStore profileStore_;
     std::optional<pyro::core::Fleet> selectedFleet_;
     std::optional<pyro::core::CasualFleetPlanResult> result_;

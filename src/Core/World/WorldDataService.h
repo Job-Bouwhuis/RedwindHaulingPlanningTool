@@ -6,6 +6,7 @@
 #include <QUrl>
 
 #include "Core/World/WorldModel.h"
+#include "Core/World/SourceCatalogReader.h"
 
 #include <functional>
 #include <optional>
@@ -35,6 +36,7 @@ public:
 
     [[nodiscard]] std::optional<WorldDataSnapshot> cachedSnapshot() const;
     [[nodiscard]] std::optional<WorldMapData> cachedWorldMap(QString *error = nullptr) const;
+    [[nodiscard]] std::optional<SourceCatalogReadResult> cachedSourceCatalog(QString *error = nullptr) const;
     void checkScheduledUpdate(Completion completion);
     void refresh(Completion completion);
 
@@ -44,6 +46,8 @@ private:
     void get(const QUrl &url, NetworkCompletion completion);
     void fetchRepositoryMetadata(Completion completion);
     void fetchSnapshotFiles(QString branch, QString commit, Completion completion);
+    void fetchContractCatalog(const WorldDataSnapshot &snapshot,
+                              std::function<void(bool, QString)> completion);
     [[nodiscard]] QString cacheRoot() const;
 };
 

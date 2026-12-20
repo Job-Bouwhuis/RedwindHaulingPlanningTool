@@ -200,7 +200,7 @@ void configureWorldTravel(DistanceMatrix &distances, const WorldMapData &world)
     std::set<std::pair<EntityId, EntityId>> configuredSystemPairs;
     for (const auto &gate : world.jumpgates) {
         distances.setJumpgateConnection(gate.id, gate.fromSystemId, gate.toSystemId,
-            gate.fromEndpointLocationId, gate.toEndpointLocationId, gate.distanceGm,
+            gate.fromEndpointLocationId, gate.toEndpointLocationId, JumpgateTravelDistanceGm,
             gate.bidirectional, gate.sourceReference);
         configuredSystemPairs.insert(std::minmax(gate.fromSystemId, gate.toSystemId));
     }
@@ -208,7 +208,7 @@ void configureWorldTravel(DistanceMatrix &distances, const WorldMapData &world)
     for (const auto &gate : inferred.jumpgates) {
         if (configuredSystemPairs.contains(std::minmax(gate.fromSystemId, gate.toSystemId))) continue;
         distances.setJumpgateConnection(gate.id, gate.fromSystemId, gate.toSystemId,
-            gate.fromEndpointLocationId, gate.toEndpointLocationId, gate.distanceGm,
+            gate.fromEndpointLocationId, gate.toEndpointLocationId, JumpgateTravelDistanceGm,
             gate.bidirectional, gate.sourceReference);
     }
 }

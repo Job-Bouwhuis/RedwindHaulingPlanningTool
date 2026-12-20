@@ -54,14 +54,23 @@ struct Fleet {
 
 // A contract is one unit of work. It carries no assumed cargo information.
 struct Contract {
+    Contract() = default;
+    Contract(EntityId contractId, EntityId pickupStationId, EntityId deliveryStationId = {})
+        : id(std::move(contractId)), stationId(std::move(pickupStationId)),
+          dropoffStationId(std::move(deliveryStationId)) {}
+
     EntityId id;
     EntityId stationId;
+    EntityId dropoffStationId;
 };
 
 // Contract availability is tracked as counts per station, without inventing
 // individual contract cargo or container contents.
 struct ContractSet {
     std::map<EntityId, int> countsByStation;
+    // Explicit contract work when the user has recorded individual contracts.
+    // Empty keeps the legacy counts-only workflow available.
+    std::vector<Contract> identifiedContracts;
 
     [[nodiscard]] std::int64_t totalCount() const noexcept;
 };
@@ -99,6 +108,7 @@ struct EventTask {
     EntityId stationId;
     int assignedContractCount = 0;
     bool completed = false;
+    std::vector<EntityId> contractIds;
 };
 
 struct TeamRoundState {
@@ -132,6 +142,7 @@ struct RouteStop {
     EntityId stationId;
     int assignedContractCount = 0;
     RouteStopKind kind = RouteStopKind::Pickup;
+    std::vector<EntityId> contractIds;
 };
 
 struct Route {

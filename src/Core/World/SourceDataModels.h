@@ -101,6 +101,7 @@ enum class HaulingContractDisposition {
 struct HaulingContractReview {
     EntityId sourceUuid;
     std::string displayName;
+    std::string missionTypeName;
     HaulingContractDisposition disposition = HaulingContractDisposition::NeedsReview;
     std::vector<std::string> reasons;
 };

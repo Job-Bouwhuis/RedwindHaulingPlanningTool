@@ -35,6 +35,24 @@ bool hasKnownPositiveCargoAmount(const SourceContract &contract)
     });
 }
 
+bool isDedicatedHaulingMissionType(const SourceContract &contract)
+{
+    if (!contract.missionType) return false;
+    std::string name;
+    bool pendingSpace = false;
+    for (const unsigned char ch : lowercase(contract.missionType->name)) {
+        if (std::isspace(ch)) {
+            pendingSpace = !name.empty();
+        } else {
+            if (pendingSpace) name.push_back(' ');
+            name.push_back(static_cast<char>(ch));
+            pendingSpace = false;
+        }
+    }
+    return name == "hauling" || name == "hauling - stellar"
+        || name == "hauling - interstellar";
+}
+
 } // namespace
 
 HaulingContractReview reviewHaulingContract(const SourceContract &contract)
@@ -43,6 +61,13 @@ HaulingContractReview reviewHaulingContract(const SourceContract &contract)
     result.sourceUuid = contract.sourceUuid;
     result.displayName = contract.displayTitle.value_or(
         contract.title.value_or(contract.debugName));
+    if (contract.missionType) result.missionTypeName = contract.missionType->name;
+
+    if (!contract.entryType.empty() && lowercase(contract.entryType) != "contracts") {
+        result.disposition = HaulingContractDisposition::NotHauling;
+        result.reasons.emplace_back("Source entry type is not a contract record.");
+        return result;
+    }
 
     std::string identityText = contract.debugName + " " + contract.entryType;
     if (contract.title) identityText += " " + *contract.title;
@@ -53,13 +78,27 @@ HaulingContractReview reviewHaulingContract(const SourceContract &contract)
     std::string searchableText = identityText;
     if (contract.description) searchableText += " " + *contract.description;
     searchableText = lowercase(std::move(searchableText));
-    const std::string identityLower = lowercase(std::move(identityText));
 
-    const bool haulingNameSignal = containsAny(identityLower, {"haul", "hauling", "cargo"});
+    const bool dedicatedHaulingMissionType = isDedicatedHaulingMissionType(contract);
+    const bool haulingNameSignal = dedicatedHaulingMissionType;
     const bool cargoDescriptionSignal = contract.description
         && containsAny(lowercase(*contract.description), {"haul", "hauling", "cargo", "deliver", "freight"});
     const bool hasHaulingOrders = !contract.haulingOrders.empty();
     const bool hasCargoAmount = hasKnownPositiveCargoAmount(contract);
+
+    if (!dedicatedHaulingMissionType) {
+        if (contract.missionType) {
+            result.disposition = HaulingContractDisposition::NotHauling;
+            result.reasons.emplace_back("MissionType.Name is outside the dedicated Hauling, Hauling - Stellar, and Hauling - Interstellar categories.");
+        } else if (hasHaulingOrders || cargoDescriptionSignal) {
+            result.disposition = HaulingContractDisposition::NeedsReview;
+            result.reasons.emplace_back("MissionType.Name is missing; cargo text or orders alone cannot confirm a dedicated hauling mission.");
+        } else {
+            result.disposition = HaulingContractDisposition::NotHauling;
+            result.reasons.emplace_back("No dedicated hauling MissionType.Name was found.");
+        }
+        return result;
+    }
 
     const bool combatMetadataSignal = contract.combatEntryCount > 0;
     const bool combatTextSignal = containsAny(searchableText, {
@@ -109,14 +148,8 @@ HaulingContractReview reviewHaulingContract(const SourceContract &contract)
         return result;
     }
 
-    if (!haulingNameSignal && !cargoDescriptionSignal) {
-        result.disposition = HaulingContractDisposition::NeedsReview;
-        result.reasons.emplace_back("Cargo orders exist, but the mission name and description do not confirm a haul-only job.");
-        return result;
-    }
-
     result.disposition = HaulingContractDisposition::LikelyCargoOnly;
-    result.reasons.emplace_back("Heuristic found hauling identity and positive cargo amount with no combat signal; cargo-only status is not guaranteed.");
+    result.reasons.emplace_back("MissionType.Name is a dedicated hauling category and positive cargo amount is present with no combat signal; cargo-only status is not guaranteed.");
     return result;
 }
 

@@ -9,6 +9,7 @@
 #include <QLineF>
 #include <QPainter>
 #include <QPolygonF>
+#include <QStringList>
 
 #include <algorithm>
 
@@ -268,12 +269,18 @@ QImage EventAssignmentRenderer::render(const pyro::core::Event &event,
                 const QString name = station ? QString::fromStdString(station->name)
                                              : QString::fromStdString(task.stationId);
                 const QString complete = task.completed ? QStringLiteral(" · DONE") : QString{};
+                QString contractText;
+                if (!task.contractIds.empty()) {
+                    QStringList ids;
+                    for (const auto &id : task.contractIds) ids.push_back(QString::fromStdString(id));
+                    contractText = QStringLiteral(" · %1").arg(ids.join(QStringLiteral(", ")));
+                }
                 painter.setPen(task.completed ? QColor{"#78e0a1"} : QColor{"#d9e5ec"});
                 painter.setFont(QFont(QStringLiteral("sans-serif"), 14));
                 painter.drawText(QRectF(tile.left() + 34, taskY, tile.width() - 68, 23),
                                  Qt::AlignLeft | Qt::AlignVCenter,
-                                 QStringLiteral("%1. %2 pickups at %3%4")
-                                     .arg(++stopNumber).arg(task.assignedContractCount).arg(name).arg(complete));
+                                 QStringLiteral("%1. %2 pickups at %3%4%5")
+                                     .arg(++stopNumber).arg(task.assignedContractCount).arg(name).arg(contractText).arg(complete));
                 taskY += 25;
             }
         }
@@ -287,7 +294,10 @@ QImage EventAssignmentRenderer::render(const pyro::core::Event &event,
                 painter.setFont(QFont(QStringLiteral("sans-serif"), 14));
                 painter.drawText(QRectF(tile.left() + 34, taskY, tile.width() - 68, 23),
                                  Qt::AlignLeft | Qt::AlignVCenter,
-                                 QStringLiteral("%1. Shared dropoff at %2").arg(++stopNumber).arg(name));
+                                 QStringLiteral("%1. Dropoff %2 contracts at %3%4")
+                                     .arg(++stopNumber).arg(stop.assignedContractCount).arg(name)
+                                     .arg(stop.contractIds.empty() ? QString{} : QStringLiteral(" · ")
+                                         + [&stop] { QStringList ids; for (const auto &id : stop.contractIds) ids.push_back(QString::fromStdString(id)); return ids.join(QStringLiteral(", ")); }()));
                 taskY += 25;
             }
         }

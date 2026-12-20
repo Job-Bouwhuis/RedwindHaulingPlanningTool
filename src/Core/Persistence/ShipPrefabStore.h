@@ -13,6 +13,8 @@ struct ShipPrefab {
     std::string name;
     int containerCapacity = 1;
     double travelSpeed100kKmPerSec = 0.0;
+    std::string sourceUuid;
+    std::string sourceClassName;
 };
 
 class ShipPrefabStore final {

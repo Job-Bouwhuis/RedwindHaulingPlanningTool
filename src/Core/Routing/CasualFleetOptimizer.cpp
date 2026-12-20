@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <numeric>
+#include <set>
 #include <tuple>
 
 namespace pyro::core {
@@ -92,7 +93,9 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
     struct Batch {
         std::optional<EntityId> startingStationId;
         std::vector<EntityId> pickupContracts;
-        EntityId dropoffStationId;
+        std::vector<EntityId> contractIds;
+        std::vector<EntityId> requiredDropoffs;
+        std::vector<EntityId> dropoffStationIds;
         double distanceGm = 0.0;
     };
     struct Vehicle {
@@ -110,6 +113,8 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
     struct Choice {
         std::size_t vehicleIndex = 0;
         EntityId pickupStationId;
+        EntityId contractId;
+        EntityId requiredDropoffId;
         BatchChoice batchChoice;
         double pickupBalanceCost = 0.0;
         double distanceBalanceCost = 0.0;
@@ -151,23 +156,45 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
             return std::nullopt;
         }
         std::optional<Batch> bestBatch;
-        for (const auto &destination : destinations) {
+        std::vector<EntityId> requiredDestinations;
+        for (const auto &required : batch.requiredDropoffs) {
+            if (required.empty()) continue;
+            if (std::find(requiredDestinations.begin(), requiredDestinations.end(), required)
+                == requiredDestinations.end()) requiredDestinations.push_back(required);
+        }
+        if (requiredDestinations.size() > 2) return std::nullopt;
+        std::vector<std::vector<EntityId>> candidateRoutes;
+        if (requiredDestinations.empty()) {
+            for (const auto &destination : destinations) candidateRoutes.push_back({destination});
+        } else if (requiredDestinations.size() == 1) {
+            candidateRoutes.push_back(requiredDestinations);
+        } else {
+            candidateRoutes.push_back(requiredDestinations);
+            std::reverse(requiredDestinations.begin(), requiredDestinations.end());
+            candidateRoutes.push_back(requiredDestinations);
+        }
+        for (const auto &dropoffRoute : candidateRoutes) {
             std::vector<EntityId> sequence;
             if (batch.startingStationId) {
                 sequence.push_back(*batch.startingStationId);
             }
             sequence.insert(sequence.end(), batch.pickupContracts.begin(), batch.pickupContracts.end());
-            sequence.push_back(destination);
+            sequence.insert(sequence.end(), dropoffRoute.begin(), dropoffRoute.end());
             const auto distance = distances.calculateRouteDistance(sequence);
-            if (!distance.isComplete() || !distance.totalGm) {
+            if (!distance.totalGm && distance.jumpgateCount == 0) {
                 continue;
             }
+            const double comparableDistance = distance.totalGm.value_or(std::accumulate(
+                distance.legs.begin(), distance.legs.end(), 0.0,
+                [](double total, const DistanceLeg &leg) {
+                    return total + leg.distanceGm.value_or(0.0);
+                }));
             constexpr double TieTolerance = 1e-9;
-            if (!bestBatch || *distance.totalGm < bestBatch->distanceGm - TieTolerance
-                || (std::abs(*distance.totalGm - bestBatch->distanceGm) <= TieTolerance
-                    && destination < bestBatch->dropoffStationId)) {
-                batch.dropoffStationId = destination;
-                batch.distanceGm = *distance.totalGm;
+            if (!bestBatch || comparableDistance < bestBatch->distanceGm - TieTolerance
+                || (std::abs(comparableDistance - bestBatch->distanceGm) <= TieTolerance
+                    && dropoffRoute < bestBatch->dropoffStationIds)) {
+                batch.dropoffStationIds = dropoffRoute;
+                batch.distanceGm = comparableDistance;
                 bestBatch = batch;
             }
         }
@@ -175,6 +202,9 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
     };
 
     std::map<EntityId, int> remainingPickups;
+    std::map<EntityId, std::vector<const Contract *>> contractQueue;
+    for (const auto &contract : request.contractAvailability.identifiedContracts)
+        contractQueue[contract.stationId].push_back(&contract);
     std::int64_t totalRouteablePickups = 0;
     for (const auto &[stationId, count] : request.contractAvailability.countsByStation) {
         if (count > 0 && distances.containsStationId(stationId)) {
@@ -232,11 +262,24 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
         std::optional<Choice> best;
         for (const auto &[pickupStationId, remainingCount] : remainingPickups) {
             (void)remainingCount;
+            const auto contractsAtPickup = contractQueue.find(pickupStationId);
+            const Contract *nextContract = contractsAtPickup != contractQueue.end()
+                && !contractsAtPickup->second.empty() ? contractsAtPickup->second.front() : nullptr;
+            const EntityId contractId = nextContract == nullptr ? EntityId{} : nextContract->id;
+            const EntityId requiredDropoff = nextContract == nullptr ? EntityId{} : nextContract->dropoffStationId;
             for (std::size_t vehicleIndex = 0; vehicleIndex < vehicles.size(); ++vehicleIndex) {
                 const auto &vehicle = vehicles[vehicleIndex];
                 const int contractsPerLoad =
                     vehicle.ship->containerCapacity / estimatedSlotsPerContract;
-                const bool canExtendLastBatch = !vehicle.batches.empty()
+                bool compatibleDropoff = true;
+                if (!vehicle.batches.empty() && !requiredDropoff.empty()) {
+                    std::set<EntityId> activeDropoffs;
+                    for (const auto &existing : vehicle.batches.back().requiredDropoffs)
+                        if (!existing.empty()) activeDropoffs.insert(existing);
+                    activeDropoffs.insert(requiredDropoff);
+                    compatibleDropoff = activeDropoffs.size() <= 2;
+                }
+                const bool canExtendLastBatch = !vehicle.batches.empty() && compatibleDropoff
                     && static_cast<int>(vehicle.batches.back().pickupContracts.size()) < contractsPerLoad;
                 const std::size_t insertionCount = canExtendLastBatch
                     ? vehicle.batches.back().pickupContracts.size() + 1 : 1;
@@ -247,17 +290,24 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
                     const bool newBatch = !canExtendLastBatch;
                     if (newBatch) {
                         if (!vehicle.batches.empty()) {
-                            candidateBatch.startingStationId = vehicle.batches.back().dropoffStationId;
+                            if (!vehicle.batches.back().dropoffStationIds.empty())
+                                candidateBatch.startingStationId = vehicle.batches.back().dropoffStationIds.back();
                         } else {
                             candidateBatch.startingStationId = vehicle.manualStart;
                         }
                         candidateBatch.pickupContracts.push_back(pickupStationId);
+                        candidateBatch.contractIds.push_back(contractId);
+                        candidateBatch.requiredDropoffs.push_back(requiredDropoff);
                     } else {
                         candidateBatch = vehicle.batches.back();
                         previousBatchDistance = candidateBatch.distanceGm;
                         candidateBatch.pickupContracts.insert(
                             candidateBatch.pickupContracts.begin()
                                 + static_cast<std::ptrdiff_t>(insertionIndex), pickupStationId);
+                        candidateBatch.contractIds.insert(
+                            candidateBatch.contractIds.begin() + static_cast<std::ptrdiff_t>(insertionIndex), contractId);
+                        candidateBatch.requiredDropoffs.insert(
+                            candidateBatch.requiredDropoffs.begin() + static_cast<std::ptrdiff_t>(insertionIndex), requiredDropoff);
                     }
                     const auto calculated = calculateBatch(std::move(candidateBatch));
                     if (!calculated) {
@@ -266,7 +316,7 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
                     const double marginalDistance = calculated->distanceGm - previousBatchDistance;
                     const BatchChoice batchChoice{
                         *calculated, marginalDistance, insertionIndex, newBatch};
-                    const Choice choice{vehicleIndex, pickupStationId, batchChoice,
+                    const Choice choice{vehicleIndex, pickupStationId, contractId, requiredDropoff, batchChoice,
                         pickupBalanceCost(vehicleIndex),
                         distanceBalanceCost(vehicleIndex, batchChoice), vehicle.ship->id};
                     constexpr double TieTolerance = 1e-9;
@@ -287,10 +337,10 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
                     if (betterPickupBalance || betterDistanceBalance || betterFlightCost
                         || (sameFlightCost
                             && std::tie(choice.shipId, choice.pickupStationId,
-                                        choice.batchChoice.batch.dropoffStationId,
+                                        choice.batchChoice.batch.dropoffStationIds,
                                         choice.batchChoice.insertionIndex)
                                 < std::tie(best->shipId, best->pickupStationId,
-                                           best->batchChoice.batch.dropoffStationId,
+                                           best->batchChoice.batch.dropoffStationIds,
                                            best->batchChoice.insertionIndex))) {
                         best = choice;
                     }
@@ -317,6 +367,11 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
         if (remaining != remainingPickups.end() && --remaining->second <= 0) {
             remainingPickups.erase(remaining);
         }
+        if (!best->contractId.empty()) {
+            auto queue = contractQueue.find(best->pickupStationId);
+            if (queue != contractQueue.end() && !queue->second.empty()
+                && queue->second.front()->id == best->contractId) queue->second.erase(queue->second.begin());
+        }
     }
 
     std::vector<EntityId> usedShipIds;
@@ -334,11 +389,30 @@ CasualFleetPlanResult optimizeCapacityAwareHauls(
                     ++end;
                 }
                 const int count = static_cast<int>(end - index);
-                stops.push_back({stationId, count, RouteStopKind::Pickup});
+                std::vector<EntityId> contractIds;
+                for (std::size_t contractIndex = index; contractIndex < end; ++contractIndex) {
+                    if (!batch.contractIds[contractIndex].empty())
+                        contractIds.push_back(batch.contractIds[contractIndex]);
+                }
+                stops.push_back({stationId, count, RouteStopKind::Pickup, std::move(contractIds)});
                 index = end;
             }
-            const int count = static_cast<int>(batch.pickupContracts.size());
-            stops.push_back({batch.dropoffStationId, count, RouteStopKind::Dropoff});
+            std::map<EntityId, std::vector<EntityId>> idsByDestination;
+            int anonymousCount = 0;
+            for (std::size_t contractIndex = 0; contractIndex < batch.contractIds.size(); ++contractIndex) {
+                const auto &id = batch.contractIds[contractIndex];
+                const auto &destination = batch.requiredDropoffs[contractIndex];
+                if (id.empty() || destination.empty()) ++anonymousCount;
+                else idsByDestination[destination].push_back(id);
+            }
+            for (std::size_t index = 0; index < batch.dropoffStationIds.size(); ++index) {
+                const auto &destination = batch.dropoffStationIds[index];
+                auto ids = idsByDestination[destination];
+                int count = static_cast<int>(ids.size());
+                if (index == 0) count += anonymousCount;
+                if (count > 0)
+                    stops.push_back({destination, count, RouteStopKind::Dropoff, std::move(ids)});
+            }
         }
 
         const EntityId startStationId = vehicle.manualStart
@@ -581,7 +655,8 @@ CasualFleetPlanResult CasualFleetOptimizer::optimize(
         if (vehicle.assignedContracts.empty()) {
             continue;
         }
-        ContractSet assignedWork{vehicle.assignedContracts};
+        ContractSet assignedWork;
+        assignedWork.countsByStation = vehicle.assignedContracts;
         const auto routeResult = routeEngine.calculateSingleShipRoute(
             {vehicle.startingStationId, assignedWork}, distances);
         result.routePlan.warnings.insert(result.routePlan.warnings.end(),

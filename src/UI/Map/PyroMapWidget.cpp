@@ -1,4 +1,5 @@
 #include "UI/Map/PyroMapWidget.h"
+#include "UI/Map/PlanetaryBodyView.h"
 
 #include "Core/World/DistanceMatrix.h"
 #include "Core/World/PyroWorld.h"
@@ -85,8 +86,7 @@ bool isSystemMapLocation(pyro::core::WorldLocationKind kind)
     using pyro::core::WorldLocationKind;
     return kind == WorldLocationKind::Star || kind == WorldLocationKind::Planet
         || kind == WorldLocationKind::Moon || kind == WorldLocationKind::AsteroidBelt
-        || kind == WorldLocationKind::OrbitalStation || kind == WorldLocationKind::SpaceStation
-        || kind == WorldLocationKind::JumpPoint;
+        || kind == WorldLocationKind::OrbitalStation || kind == WorldLocationKind::SpaceStation;
 }
 
 QString normalizedLocationName(QString name)
@@ -186,6 +186,12 @@ PyroMapWidget::PyroMapWidget(QWidget *parent)
     dropoffUp->setAccessibleName(tr("Increase dropoff count"));
     dropoffRow->addWidget(dropoffUp);
     editorLayout->addLayout(dropoffRow);
+    auto *contractPickupButton = new QPushButton(tr("Use for contract pickup"), stationCountEditor_);
+    auto *contractDropoffButton = new QPushButton(tr("Use for contract dropoff"), stationCountEditor_);
+    auto *contractHint = new QLabel(tr("Applies to the selected contract helper row."), stationCountEditor_);
+    editorLayout->addWidget(contractHint);
+    editorLayout->addWidget(contractPickupButton);
+    editorLayout->addWidget(contractDropoffButton);
     stationCountEditor_->hide();
 
     connect(closeEditor, &QPushButton::clicked, stationCountEditor_, &QWidget::hide);
@@ -193,6 +199,14 @@ PyroMapWidget::PyroMapWidget(QWidget *parent)
     connect(pickupUp, &QPushButton::clicked, stationPickupCount_, [this] { stationPickupCount_->stepUp(); });
     connect(dropoffDown, &QPushButton::clicked, stationDropoffCount_, [this] { stationDropoffCount_->setValue(std::max(0, stationDropoffCount_->value() - 1)); });
     connect(dropoffUp, &QPushButton::clicked, stationDropoffCount_, [this] { stationDropoffCount_->stepUp(); });
+    connect(contractPickupButton, &QPushButton::clicked, this, [this] {
+        if (stationCountEditorStationId_)
+            emit contractEndpointAssignmentRequested(QString::fromStdString(*stationCountEditorStationId_), false);
+    });
+    connect(contractDropoffButton, &QPushButton::clicked, this, [this] {
+        if (stationCountEditorStationId_)
+            emit contractEndpointAssignmentRequested(QString::fromStdString(*stationCountEditorStationId_), true);
+    });
     connect(stationPickupCount_, &QSpinBox::valueChanged, this, [this](int value) {
         if (stationCountEditorStationId_) {
             emit stationCountsChanged(QString::fromStdString(*stationCountEditorStationId_),
@@ -547,12 +561,102 @@ const pyro::core::Station *PyroMapWidget::stationAt(const QPointF &position) con
 {
     constexpr double HitRadius = 16.0;
     const auto &stations = pyro::core::pyroStations();
+    bool sourcePyro = false;
+    if (showingSourceSystem() && worldMap_ && currentSystemId_) {
+        const auto system = std::find_if(worldMap_->systems.begin(), worldMap_->systems.end(),
+            [this](const auto &candidate) { return candidate.id == *currentSystemId_; });
+        if (system == worldMap_->systems.end()) return nullptr;
+        QString name = QString::fromStdString(system->name).trimmed().toCaseFolded();
+        if (name.endsWith(QStringLiteral(" system"))) name.chop(7);
+        if (name != QStringLiteral("pyro")) return nullptr;
+        sourcePyro = true;
+    }
     for (auto station = stations.rbegin(); station != stations.rend(); ++station) {
+        if (sourcePyro) {
+            const auto mapped = std::find_if(worldMap_->locations.begin(), worldMap_->locations.end(),
+                [&](const auto &location) {
+                    return location.systemId == *currentSystemId_
+                        && legacyPyroStationId(location) == std::optional<pyro::core::EntityId>{station->id};
+                });
+            if (mapped == worldMap_->locations.end()) continue;
+        }
         if (QLineF(toScreen(*station), position).length() <= HitRadius) {
             return &*station;
         }
     }
     return nullptr;
+}
+
+const pyro::core::WorldLocation *PyroMapWidget::contractLocationAt(const QPointF &position) const
+{
+    if (!showingSourceSystem() || !worldMap_ || !currentSystemId_) return nullptr;
+    constexpr double HitRadius = 17.0;
+    const pyro::core::WorldLocation *nearest = nullptr;
+    double nearestDistance = HitRadius;
+    for (const auto &location : worldMap_->locations) {
+        if (location.systemId != *currentSystemId_ || !sourcePoint(location)) continue;
+        const auto kind = location.kind;
+        if (!isStationKind(kind)) continue;
+        const double distance = QLineF(toScreen(location), position).length();
+        if (distance < nearestDistance) {
+            nearest = &location;
+            nearestDistance = distance;
+        }
+    }
+    return nearest;
+}
+
+void PyroMapWidget::showContractLocationEditor(
+    const pyro::core::WorldLocation &location, const QPointF &position)
+{
+    if (!contractLocationEditor_) {
+        contractLocationEditor_ = new QFrame(this);
+        contractLocationEditor_->setObjectName(QStringLiteral("contractLocationEditor"));
+        contractLocationEditor_->setFixedWidth(280);
+        contractLocationEditor_->setStyleSheet(QStringLiteral(
+            "QFrame#contractLocationEditor { background: #102536; border: 1px solid #65c9e8; border-radius: 8px; }"
+            "QLabel { color: #e7f2f7; border: none; }"
+            "QPushButton { color: #e7f2f7; background: #244356; border: 1px solid #46677a; border-radius: 4px; padding: 5px 8px; font-size: 13px; font-weight: 700; }"));
+        auto *layout = new QVBoxLayout(contractLocationEditor_);
+        layout->setContentsMargins(10, 8, 10, 9);
+        contractLocationEditorTitle_ = new QLabel(contractLocationEditor_);
+        contractLocationEditorTitle_->setWordWrap(true);
+        layout->addWidget(contractLocationEditorTitle_);
+        layout->addWidget(new QLabel(tr("Applies to the selected contract helper row."),
+                                     contractLocationEditor_));
+        auto *pickup = new QPushButton(tr("Use for contract pickup"), contractLocationEditor_);
+        auto *dropoff = new QPushButton(tr("Use for contract dropoff"), contractLocationEditor_);
+        layout->addWidget(pickup);
+        layout->addWidget(dropoff);
+        connect(pickup, &QPushButton::clicked, this, [this] {
+            if (contractLocationEditorId_)
+                emit contractEndpointAssignmentRequested(
+                    QString::fromStdString(*contractLocationEditorId_), false);
+        });
+        connect(dropoff, &QPushButton::clicked, this, [this] {
+            if (contractLocationEditorId_)
+                emit contractEndpointAssignmentRequested(
+                    QString::fromStdString(*contractLocationEditorId_), true);
+        });
+    }
+    stationCountEditor_->hide();
+    contractLocationEditorId_ = location.id;
+    QString displayName = QString::fromStdString(location.name);
+    if (worldMap_) {
+        const auto system = std::find_if(worldMap_->systems.begin(), worldMap_->systems.end(),
+            [&](const auto &candidate) { return candidate.id == location.systemId; });
+        if (system != worldMap_->systems.end())
+            displayName += QStringLiteral(" — ") + QString::fromStdString(system->name);
+    }
+    contractLocationEditorTitle_->setText(displayName);
+    contractLocationEditor_->adjustSize();
+    const int x = std::clamp(static_cast<int>(position.x()) + 12, 8,
+        std::max(8, width() - contractLocationEditor_->width() - 8));
+    const int y = std::clamp(static_cast<int>(position.y()) + 12, 8,
+        std::max(8, height() - contractLocationEditor_->height() - 8));
+    contractLocationEditor_->move(x, y);
+    contractLocationEditor_->show();
+    contractLocationEditor_->raise();
 }
 
 void PyroMapWidget::paintEvent(QPaintEvent *event)
@@ -736,7 +840,7 @@ void PyroMapWidget::drawSourceSystem(QPainter &painter) const
             || location->kind == WorldLocationKind::Moon
             || location->kind == WorldLocationKind::AsteroidBelt;
         const bool station = isStationKind(location->kind);
-        const bool endpoint = location->kind == WorldLocationKind::JumpPoint;
+        const bool endpoint = false;
         if (!celestial && !station && !endpoint) continue;
 
         const QPointF position = toScreen(*location);
@@ -800,40 +904,69 @@ void PyroMapWidget::drawSourceSystem(QPainter &painter) const
 
 void PyroMapWidget::drawRoutePlan(QPainter &painter) const
 {
-    if (!routePlan_ || (showingSourceSystem() && !currentSystemId_.value_or("").empty()
-        && [&] {
-            const auto system = std::find_if(worldMap_->systems.begin(), worldMap_->systems.end(),
-                [this](const auto &candidate) { return candidate.id == *currentSystemId_; });
-            if (system == worldMap_->systems.end()) return false;
-            QString name = QString::fromStdString(system->name).trimmed().toCaseFolded();
-            if (name.endsWith(QStringLiteral(" system"))) name.chop(7);
-            return name != QStringLiteral("pyro");
-        }())) {
-        return;
-    }
+    if (!routePlan_) return;
+
+    const auto sourceLocationForId = [&](const pyro::core::EntityId &id)
+        -> const pyro::core::WorldLocation * {
+        if (!worldMap_) return nullptr;
+        const auto exact = std::find_if(worldMap_->locations.begin(), worldMap_->locations.end(),
+            [&](const auto &location) { return location.id == id; });
+        if (exact != worldMap_->locations.end()) return &*exact;
+        const auto alias = std::find_if(worldMap_->locations.begin(), worldMap_->locations.end(),
+            [&](const auto &location) { return legacyPyroStationId(location) == id; });
+        return alias == worldMap_->locations.end() ? nullptr : &*alias;
+    };
+    const auto sourceRoutePoint = [&](const pyro::core::EntityId &id)
+        -> std::optional<QPointF> {
+        const auto *location = sourceLocationForId(id);
+        if (location == nullptr) return std::nullopt;
+        if (location->kind == pyro::core::WorldLocationKind::LandingZone
+            || location->kind == pyro::core::WorldLocationKind::SurfaceLocation) {
+            if (!worldMap_) return std::nullopt;
+            auto parentId = location->parentLocationId;
+            const pyro::core::WorldLocation *body = nullptr;
+            while (parentId) {
+                const auto parent = std::find_if(worldMap_->locations.begin(), worldMap_->locations.end(),
+                    [&](const auto &candidate) { return candidate.id == *parentId; });
+                if (parent == worldMap_->locations.end()) break;
+                if (parent->kind == pyro::core::WorldLocationKind::Planet
+                    || parent->kind == pyro::core::WorldLocationKind::Moon) {
+                    body = &*parent;
+                    break;
+                }
+                parentId = parent->parentLocationId;
+            }
+            if (body == nullptr) return std::nullopt;
+            location = body;
+        }
+        if (!currentSystemId_ || location->systemId != *currentSystemId_ || !sourcePoint(*location))
+            return std::nullopt;
+        return toScreen(*location);
+    };
+    const auto routePoint = [&](const pyro::core::EntityId &id) -> std::optional<QPointF> {
+        if (showingSourceSystem()) return sourceRoutePoint(id);
+        const auto *station = findStation(id);
+        return station ? std::optional<QPointF>{toScreen(*station)} : std::nullopt;
+    };
 
     const auto &distances = pyro::core::pyroDistanceMatrix();
     for (std::size_t routeIndex = 0; routeIndex < routePlan_->shipRoutes.size(); ++routeIndex) {
         const auto &shipRoute = routePlan_->shipRoutes[routeIndex];
         const bool highlighted = !highlightedShipId_ || *highlightedShipId_ == shipRoute.shipId;
-        std::vector<const pyro::core::Station *> routeStations;
-        if (shipRoute.route.startingStationId) {
-            routeStations.push_back(findStation(*shipRoute.route.startingStationId));
-        }
-        for (const auto &stop : shipRoute.route.stops) {
-            routeStations.push_back(findStation(stop.stationId));
-        }
+        std::vector<pyro::core::EntityId> routeIds;
+        if (shipRoute.route.startingStationId) routeIds.push_back(*shipRoute.route.startingStationId);
+        for (const auto &stop : shipRoute.route.stops) routeIds.push_back(stop.stationId);
 
         const QColor color = pyro::ui::routeColor(routeIndex);
-        for (std::size_t leg = 1; leg < routeStations.size(); ++leg) {
-            const auto *from = routeStations[leg - 1];
-            const auto *to = routeStations[leg];
-            if (from == nullptr || to == nullptr) {
+        for (std::size_t leg = 1; leg < routeIds.size(); ++leg) {
+            const auto startPoint = routePoint(routeIds[leg - 1]);
+            const auto endPoint = routePoint(routeIds[leg]);
+            if (!startPoint || !endPoint) {
                 continue;
             }
 
-            const QPointF start = toScreen(*from);
-            const QPointF end = toScreen(*to);
+            const QPointF start = *startPoint;
+            const QPointF end = *endPoint;
             QLineF line(start, end);
             if (line.length() < 1.0) {
                 continue;
@@ -847,7 +980,8 @@ void PyroMapWidget::drawRoutePlan(QPainter &painter) const
             painter.drawLine(line);
             drawArrowHead(painter, start, end, legColor);
 
-            const auto distance = distances.distanceBetween(from->id, to->id);
+            const auto distance = distances.distanceBetween(routeIds[leg - 1], routeIds[leg]);
+            if (showingSourceSystem() && !distance) continue;
             const QString label = distance
                 ? QString::fromStdString(pyro::core::formatDistanceGm(*distance))
                 : tr("n/a");
@@ -859,6 +993,26 @@ void PyroMapWidget::drawRoutePlan(QPainter &painter) const
             painter.setPen(legColor.lighter(115));
             painter.setFont(QFont(font().family(), 8, QFont::DemiBold));
             painter.drawText(labelRect, Qt::AlignCenter, label);
+        }
+
+        if (showingSourceSystem()) {
+            for (const auto &stop : shipRoute.route.stops) {
+                const auto *location = sourceLocationForId(stop.stationId);
+                if (location == nullptr
+                    || (location->kind != pyro::core::WorldLocationKind::LandingZone
+                        && location->kind != pyro::core::WorldLocationKind::SurfaceLocation)) continue;
+                const auto point = sourceRoutePoint(stop.stationId);
+                if (!point) continue;
+                const auto label = QString::fromStdString(location->name);
+                const QRectF labelRect(point->x() + 10.0, point->y() - 23.0,
+                                       std::min(220.0, static_cast<double>(label.size()) * 8.0 + 14.0), 20.0);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor{5, 14, 23, 230});
+                painter.drawRoundedRect(labelRect, 4.0, 4.0);
+                painter.setPen(color.lighter(125));
+                painter.setFont(QFont(font().family(), 8, QFont::DemiBold));
+                painter.drawText(labelRect, Qt::AlignCenter, label);
+            }
         }
     }
 }
@@ -921,6 +1075,13 @@ void PyroMapWidget::mousePressEvent(QMouseEvent *event)
             stationCountEditor_->hide();
         }
     }
+    if (contractLocationEditor_ && contractLocationEditor_->isVisible()) {
+        const QRectF popupBounds(contractLocationEditor_->geometry());
+        const QRectF dismissalBounds = popupBounds.adjusted(
+            -popupBounds.width() * 0.1, -popupBounds.height() * 0.1,
+             popupBounds.width() * 0.1,  popupBounds.height() * 0.1);
+        if (!dismissalBounds.contains(event->position())) contractLocationEditor_->hide();
+    }
 
     if (const auto *station = stationAt(event->position())) {
         if (stationEditingEnabled_) {
@@ -944,10 +1105,47 @@ void PyroMapWidget::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    if (const auto *location = contractLocationAt(event->position())) {
+        selectedStationId_.reset();
+        hoveredStationId_.reset();
+        showContractLocationEditor(*location, event->position());
+        event->accept();
+        return;
+    }
+
     dragging_ = true;
     lastMousePosition_ = event->position();
     setCursor(Qt::ClosedHandCursor);
     event->accept();
+}
+
+void PyroMapWidget::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton && showingSourceSystem() && worldMap_) {
+        const pyro::core::WorldLocation *nearestBody = nullptr;
+        double nearestDistance = 18.0;
+        for (const auto &location : worldMap_->locations) {
+            if (location.systemId != *currentSystemId_
+                || (location.kind != pyro::core::WorldLocationKind::Planet
+                    && location.kind != pyro::core::WorldLocationKind::Moon)
+                || !sourcePoint(location)) continue;
+            const double distance = QLineF(toScreen(location), event->position()).length();
+            if (distance < nearestDistance) {
+                nearestDistance = distance;
+                nearestBody = &location;
+            }
+        }
+        if (nearestBody != nullptr) {
+            PlanetaryBodyView view(*worldMap_, *nearestBody,
+                [this](const QString &locationId, bool dropoff) {
+                    emit contractEndpointAssignmentRequested(locationId, dropoff);
+                }, this);
+            view.exec();
+            event->accept();
+            return;
+        }
+    }
+    QWidget::mouseDoubleClickEvent(event);
 }
 
 void PyroMapWidget::mouseMoveEvent(QMouseEvent *event)

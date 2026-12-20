@@ -2,6 +2,7 @@
 
 #include "DeveloperOptions.h"
 #include "Core/World/WorldDataService.h"
+#include "Core/World/PyroWorld.h"
 #include "UI/Panels/CasualModePanel.h"
 #include "UI/Panels/ContractPanel.h"
 #include "UI/Panels/EventModePanel.h"
@@ -21,6 +22,33 @@
 #include <QWidget>
 
 #include <memory>
+#include <set>
+
+namespace {
+std::shared_ptr<const pyro::core::DistanceMatrix> makeWorldDistances(const pyro::core::WorldMapData &world)
+{
+    std::vector<pyro::core::EntityId> ids;
+    std::set<pyro::core::EntityId> included;
+    for (const auto &station : pyro::core::pyroStations()) {
+        ids.push_back(station.id);
+        included.insert(station.id);
+    }
+    for (const auto &location : world.locations) {
+        if (included.insert(location.id).second) ids.push_back(location.id);
+    }
+    auto matrix = std::make_shared<pyro::core::DistanceMatrix>(std::move(ids));
+    const auto &pyroDistances = pyro::core::pyroDistanceMatrix();
+    for (const auto &from : pyro::core::pyroStations()) {
+        for (const auto &to : pyro::core::pyroStations()) {
+            if (from.id >= to.id) continue;
+            if (const auto distance = pyroDistances.distanceBetween(from.id, to.id))
+                matrix->setDistance(from.id, to.id, *distance);
+        }
+    }
+    pyro::core::configureWorldTravel(*matrix, world);
+    return matrix;
+}
+}
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -106,6 +134,8 @@ MainWindow::MainWindow(QWidget *parent)
             });
     connect(mapWidget, &PyroMapWidget::stationCountsChanged,
             contractPanel, &ContractPanel::setStationCounts);
+    connect(mapWidget, &PyroMapWidget::contractEndpointAssignmentRequested,
+            contractPanel, &ContractPanel::assignSelectedContractEndpoint);
     connect(contractPanel, &ContractPanel::stationSelectionRequested,
             mapWidget, &PyroMapWidget::selectStation);
     connect(contractPanel, &ContractPanel::contractCountsChanged,
@@ -149,7 +179,8 @@ MainWindow::MainWindow(QWidget *parent)
 
     modePages->addTab(casualPage, tr("Casual Mode"));
     modePages->addTab(eventPage, tr("Event Mode"));
-    modePages->addTab(new FleetPanel(modePages), tr("Fleet"));
+    auto *fleetPanel = new FleetPanel(modePages);
+    modePages->addTab(fleetPanel, tr("Fleet"));
 
     workspace->addWidget(modePages);
     workspace->addWidget(mapPage);
@@ -159,7 +190,7 @@ MainWindow::MainWindow(QWidget *parent)
     setCentralWidget(workspace);
 
     worldDataService_ = new pyro::core::WorldDataService(this);
-    const auto showSnapshotStatus = [this, mapStatus, mapWidget, systemSelector](const pyro::core::WorldDataUpdateResult &result) {
+    const auto showSnapshotStatus = [this, mapStatus, mapWidget, systemSelector, casualModePanel, eventModePanel, contractPanel, fleetPanel](const pyro::core::WorldDataUpdateResult &result) {
         if (!result.snapshot) {
             mapStatus->setText(result.message);
             return;
@@ -173,6 +204,17 @@ MainWindow::MainWindow(QWidget *parent)
         const QString previousSystemId = mapWidget->currentSystemId();
         auto sharedWorld = std::make_shared<const pyro::core::WorldMapData>(*world);
         mapWidget->setWorldMapData(sharedWorld);
+        contractPanel->setWorldMapData(*world);
+        casualModePanel->refreshWorldLocations();
+        eventModePanel->refreshWorldLocations();
+        const auto sharedDistances = makeWorldDistances(*world);
+        casualModePanel->setDistanceMatrix(sharedDistances);
+        eventModePanel->setDistanceMatrix(sharedDistances);
+        QString catalogError;
+        if (const auto catalog = worldDataService_->cachedSourceCatalog(&catalogError); catalog) {
+            fleetPanel->setSourceShips(catalog->ships);
+            if (!catalog->contracts.empty()) contractPanel->setSourceContractReviews(catalog->contractReviews);
+        }
         {
             const QSignalBlocker blocker(systemSelector);
             systemSelector->clear();
@@ -189,7 +231,8 @@ MainWindow::MainWindow(QWidget *parent)
             .arg(static_cast<qulonglong>(world->locations.size()))
             .arg(static_cast<qulonglong>(world->jumpgates.size()))
             + (world->importWarnings.empty() ? QString{} : tr(" %1 source records were skipped or need review.")
-                .arg(static_cast<qulonglong>(world->importWarnings.size()))));
+                .arg(static_cast<qulonglong>(world->importWarnings.size())))
+            + (catalogError.isEmpty() ? QString{} : tr(" Contract/ship catalog: %1").arg(catalogError)));
     };
     connect(updateGameDataButton, &QPushButton::clicked, this,
         [this, updateGameDataButton, mapStatus, showSnapshotStatus] {

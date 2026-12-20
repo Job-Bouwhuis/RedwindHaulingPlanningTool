@@ -56,9 +56,9 @@ pyro::core::EntityId newEntityId()
     return QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
 }
 
-QString stationName(const pyro::core::EntityId &stationId)
+QString stationName(const pyro::core::EntityId &stationId, const ContractPanel *contracts)
 {
-    for (const auto &station : pyro::core::pyroStations()) {
+    for (const auto &station : contracts->stations()) {
         if (station.id == stationId) return fromUtf8(station.name);
     }
     return fromUtf8(stationId);
@@ -147,14 +147,14 @@ EventModePanel::EventModePanel(ContractPanel *contractPanel,
     auto *startForm = new QFormLayout;
     startingStation_ = new QComboBox(this);
     startingStation_->addItem(tr("Choose starting station"), QString{});
-    for (const auto &station : pyro::core::pyroStations()) {
+    for (const auto &station : contractPanel_->stations()) {
         startingStation_->addItem(fromUtf8(station.name), fromUtf8(station.id));
     }
     startingStation_->setEnabled(false);
     startingStation_->setCurrentIndex(1);
     startForm->addRow(tr("One start for all teams"), startingStation_);
     stationLimit_ = new QSpinBox(this);
-    stationLimit_->setRange(1, static_cast<int>(pyro::core::pyroStations().size()));
+    stationLimit_->setRange(1, static_cast<int>(contractPanel_->stations().size()));
     stationLimit_->setValue(3);
     startForm->addRow(tr("Max locations per team"), stationLimit_);
     planLayout->addLayout(startForm);
@@ -253,6 +253,26 @@ EventModePanel::EventModePanel(ContractPanel *contractPanel,
     }
     teamSettings.endArray();
     refreshProfiles();
+}
+
+void EventModePanel::setDistanceMatrix(std::shared_ptr<const pyro::core::DistanceMatrix> distances)
+{
+    distances_ = std::move(distances);
+    scheduleOptimization();
+}
+
+void EventModePanel::refreshWorldLocations()
+{
+    const auto previous = startingStation_->currentData().toString();
+    const QSignalBlocker blocker(startingStation_);
+    startingStation_->clear();
+    startingStation_->addItem(tr("Choose starting station"), QString{});
+    for (const auto &station : contractPanel_->stations())
+        startingStation_->addItem(fromUtf8(station.name), fromUtf8(station.id));
+    const int index = startingStation_->findData(previous);
+    startingStation_->setCurrentIndex(index >= 0 ? index : (startingStation_->count() > 1 ? 1 : 0));
+    stationLimit_->setMaximum(static_cast<int>(contractPanel_->stations().size()));
+    scheduleOptimization();
 }
 
 void EventModePanel::appendTeamRow(const QString &lead, const QString &owner,
@@ -419,7 +439,7 @@ void EventModePanel::loadEventProfile()
     startingStation_->setCurrentIndex(std::max(0, startingStation_->findData(
         profile.value(QStringLiteral("startingStationId")).toString())));
     stationLimit_->setValue(std::clamp(profile.value(QStringLiteral("stationLimit"), 3).toInt(),
-        1, static_cast<int>(pyro::core::pyroStations().size())));
+        1, static_cast<int>(contractPanel_->stations().size())));
     teamConfigTable_->setRowCount(0);
     for (const auto &teamValue : profile.value(QStringLiteral("teams")).toList()) {
         const auto team = teamValue.toMap();
@@ -548,7 +568,7 @@ void EventModePanel::optimizeAssignments()
     input.id = newEntityId();
     input.contractAvailability = contractPanel_->contractSet();
     input.dropoffAvailability = contractPanel_->dropoffSet();
-    result_ = optimizer_.assignInitial(event_, input, pyro::core::pyroDistanceMatrix(),
+    result_ = optimizer_.assignInitial(event_, input, distances_ ? *distances_ : pyro::core::pyroDistanceMatrix(),
         {contractPanel_->maxBoxSizeScu(), contractPanel_->estimatedBoxesPerContract()});
     exportButton_->setEnabled(true);
     round_ = result_->round;
@@ -603,7 +623,7 @@ void EventModePanel::toggleSelectedTask(QListWidgetItem *item)
     const auto &teamId = event_.teams[static_cast<std::size_t>(row)].id;
     const auto taskIndex = static_cast<std::size_t>(tasksList_->row(item));
     if (!pyro::core::toggleTaskCompletion(*round_, teamId, taskIndex)) return;
-    result_ = optimizer_.refresh(event_, *round_, pyro::core::pyroDistanceMatrix());
+    result_ = optimizer_.refresh(event_, *round_, distances_ ? *distances_ : pyro::core::pyroDistanceMatrix());
     round_ = result_->round;
     renderTeamList();
     renderTasks();
@@ -656,8 +676,13 @@ void EventModePanel::renderTasks()
         if (state != round_->teams.end()) {
             for (const auto &task : state->second.tasks) {
                 auto *item = new QListWidgetItem(
-                    tr("%1 · %2 pickups").arg(stationName(task.stationId))
+                    tr("%1 · %2 pickups").arg(stationName(task.stationId, contractPanel_))
                         .arg(task.assignedContractCount), tasksList_);
+                if (!task.contractIds.empty()) {
+                    QStringList ids;
+                    for (const auto &id : task.contractIds) ids.push_back(fromUtf8(id));
+                    item->setToolTip(tr("Contracts: %1").arg(ids.join(", ")));
+                }
                 item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
                 item->setCheckState(task.completed ? Qt::Checked : Qt::Unchecked);
             }
@@ -679,7 +704,7 @@ void EventModePanel::renderUnclaimed()
     }
     QStringList lines;
     for (const auto &[stationId, count] : result_->unclaimedContractsByStation) {
-        lines.push_back(tr("%1: %2").arg(stationName(stationId)).arg(count));
+        lines.push_back(tr("%1: %2").arg(stationName(stationId, contractPanel_)).arg(count));
     }
     unclaimedLabel_->setText(tr("Unassigned pickups:\n%1").arg(lines.join("\n")));
 }
@@ -773,10 +798,10 @@ void EventModePanel::previewExport()
             QStringList stations;
             if (route != result_->routePlan.shipRoutes.end()) {
                 if (route->route.startingStationId) {
-                    stations.push_back(stationName(*route->route.startingStationId));
+                    stations.push_back(stationName(*route->route.startingStationId, contractPanel_));
                 }
                 for (const auto &stop : route->route.stops) {
-                    stations.push_back(stationName(stop.stationId));
+                    stations.push_back(stationName(stop.stationId, contractPanel_));
                 }
             }
             if (!stations.isEmpty()) {

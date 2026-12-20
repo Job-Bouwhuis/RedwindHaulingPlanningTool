@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <unordered_set>
 
 namespace pyro::core {
@@ -69,11 +70,27 @@ ValidationResult validate(const Contract &contract)
 ValidationResult validate(const ContractSet &contracts)
 {
     ValidationResult result;
+    std::set<EntityId> contractIds;
+    std::map<EntityId, int> identifiedCountsByStation;
     for (const auto &[stationId, count] : contracts.countsByStation) {
         requireId(stationId, "Contract station", result);
         if (count < 0) {
             result.errors.emplace_back("Contract counts must not be negative");
         }
+    }
+    for (const auto &contract : contracts.identifiedContracts) {
+        const auto contractValidation = validate(contract);
+        result.errors.insert(result.errors.end(), contractValidation.errors.begin(),
+                             contractValidation.errors.end());
+        if (!contractIds.insert(contract.id).second)
+            result.errors.emplace_back("Identified contract IDs must be unique");
+        requireId(contract.dropoffStationId, "Identified contract dropoff station", result);
+        ++identifiedCountsByStation[contract.stationId];
+    }
+    for (const auto &[stationId, identifiedCount] : identifiedCountsByStation) {
+        const auto aggregate = contracts.countsByStation.find(stationId);
+        if (aggregate == contracts.countsByStation.end() || identifiedCount > aggregate->second)
+            result.errors.emplace_back("Identified contracts exceed aggregate pickup count at station: " + stationId);
     }
     return result;
 }
