@@ -33,6 +33,7 @@ public slots:
     void refreshProfiles();
     void invalidatePlan();
     void activate();
+    void deactivate();
 
 private:
     void loadSelectedFleet();
@@ -61,4 +62,5 @@ private:
     QLabel *unassignedLabel_ = nullptr;
     QLabel *statusLabel_ = nullptr;
     QTimer *optimizationTimer_ = nullptr;
+    bool active_ = false;
 };

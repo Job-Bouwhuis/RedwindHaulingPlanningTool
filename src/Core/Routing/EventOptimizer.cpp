@@ -154,6 +154,18 @@ const Ship *shipForTeam(const Event &event, const Team &team)
     return ship == event.ships.end() ? nullptr : &*ship;
 }
 
+double estimatedExtraMinutesPerStop(const Team &team)
+{
+    constexpr double MinutesRemovedPerBoxMonkey = 1.0;
+    constexpr double PilotContributionMinutes = 0.5;
+    const int boxMonkeys = std::max(0, team.boxMonkeyCount);
+    const double pilotContribution = boxMonkeys < 3 ? PilotContributionMinutes : 0.0;
+    const double cargoHandlingMinutes = std::max(0.0,
+        team.cargoHandlingMinutesPerStop
+            - boxMonkeys * MinutesRemovedPerBoxMonkey - pilotContribution);
+    return cargoHandlingMinutes + team.stopoverBiasMinutes;
+}
+
 std::optional<double> estimatedReturnMinutes(const Event &event,
                                              const Team &team,
                                              const TeamRoundState &state,
@@ -171,7 +183,7 @@ std::optional<double> estimatedReturnMinutes(const Event &event,
         [&](const auto &entry) { return entry.second > 0 && distances.containsStationId(entry.first); });
     const double flightMinutes = *distance / (4.5 * ship->travelSpeed100kKmPerSec);
     const double stopCount = static_cast<double>(activeStops.size() + (hasDropoff ? 1 : 0));
-    return flightMinutes + team.stopoverBiasMinutes * stopCount;
+    return flightMinutes + estimatedExtraMinutesPerStop(team) * stopCount;
 }
 
 std::pair<double, double> assignmentBalanceCost(
@@ -181,23 +193,48 @@ std::pair<double, double> assignmentBalanceCost(
     const EventRound &round,
     const DistanceMatrix &distances,
     const ContractSet &dropoffs,
+    const EventCargoEstimate &cargoEstimate,
     bool useEstimatedMinutes,
     bool includeIdleTeams)
 {
     std::vector<double> routeCosts;
     routeCosts.reserve(activeTeams.size());
     double total = 0.0;
+    double totalEstimatedScu = 0.0;
+    double totalCapacityScu = 0.0;
+    struct CargoLoad {
+        double estimatedScu = 0.0;
+        double capacityScu = 0.0;
+    };
+    std::vector<CargoLoad> cargoLoads;
+    cargoLoads.reserve(activeTeams.size());
     for (const auto *team : activeTeams) {
         const auto tasksPosition = assignments.find(team->id);
         const bool hasTasks = tasksPosition != assignments.end()
             && !stationOrder(tasksPosition->second).empty();
+        const auto statePosition = round.teams.find(team->id);
+        const TeamRoundState emptyState;
+        const auto &state = statePosition == round.teams.end() ? emptyState : statePosition->second;
+
+        const auto *ship = shipForTeam(event, *team);
+        const double capacityScu = ship == nullptr
+            ? 0.0 : static_cast<double>(ship->totalCapacityScu());
+        double estimatedScu = 0.0;
+        if (hasTasks && cargoEstimate.maxBoxSizeScu > 0 && cargoEstimate.boxesPerContract > 0) {
+            for (const auto &task : tasksPosition->second) {
+                if (task.completed) continue;
+                estimatedScu += static_cast<double>(task.assignedContractCount)
+                    * cargoEstimate.boxesPerContract * cargoEstimate.maxBoxSizeScu;
+            }
+        }
+        cargoLoads.push_back({estimatedScu, capacityScu});
+        totalEstimatedScu += estimatedScu;
+        totalCapacityScu += capacityScu;
+
         if (!hasTasks) {
             if (includeIdleTeams) routeCosts.push_back(0.0);
             continue;
         }
-        const auto statePosition = round.teams.find(team->id);
-        const TeamRoundState emptyState;
-        const auto &state = statePosition == round.teams.end() ? emptyState : statePosition->second;
         double cost = std::numeric_limits<double>::infinity();
         if (useEstimatedMinutes) {
             const auto estimated = estimatedReturnMinutes(event, *team, state,
@@ -221,12 +258,57 @@ std::pair<double, double> assignmentBalanceCost(
         const double difference = cost - mean;
         variance += difference * difference;
     }
-    return {variance, total};
+    const double normalizedTimeVariance = mean > 1e-9
+        ? variance / (static_cast<double>(routeCosts.size()) * mean * mean) : variance;
+
+    // Give each team a share of the estimated work proportional to its ship's
+    // SCU capacity. This steers high-volume pickup locations toward larger
+    // ships while retaining the existing return-time balancing objective.
+    double capacityShareError = 0.0;
+    double largerShipMismatch = 0.0;
+    double overCapacityPenalty = 0.0;
+    if (totalEstimatedScu > 0.0 && totalCapacityScu > 0.0) {
+        for (const auto &load : cargoLoads) {
+            if (load.capacityScu <= 0.0) continue;
+            const double assignedShare = load.estimatedScu / totalEstimatedScu;
+            const double capacityShare = load.capacityScu / totalCapacityScu;
+            const double shareDifference = assignedShare - capacityShare;
+            capacityShareError += shareDifference * shareDifference;
+            const double overload = std::max(0.0, load.estimatedScu / load.capacityScu - 1.0);
+            overCapacityPenalty += overload * overload;
+        }
+        std::size_t comparablePairs = 0;
+        for (std::size_t first = 0; first < cargoLoads.size(); ++first) {
+            for (std::size_t second = first + 1; second < cargoLoads.size(); ++second) {
+                const auto &left = cargoLoads[first];
+                const auto &right = cargoLoads[second];
+                if (std::abs(left.capacityScu - right.capacityScu) <= 1e-9) continue;
+                ++comparablePairs;
+                const bool leftIsLarger = left.capacityScu > right.capacityScu;
+                const double largerLoad = leftIsLarger ? left.estimatedScu : right.estimatedScu;
+                const double smallerLoad = leftIsLarger ? right.estimatedScu : left.estimatedScu;
+                const double inversion = std::max(0.0, smallerLoad - largerLoad) / totalEstimatedScu;
+                largerShipMismatch += inversion * inversion;
+            }
+        }
+        if (comparablePairs > 0) {
+            largerShipMismatch /= static_cast<double>(comparablePairs);
+        }
+    }
+    constexpr double CapacityShareWeight = 0.75;
+    constexpr double LargerShipWorkloadWeight = 1.5;
+    constexpr double OverCapacityWeight = 6.0;
+    const double combinedBalanceCost = normalizedTimeVariance
+        + CapacityShareWeight * capacityShareError
+        + LargerShipWorkloadWeight * largerShipMismatch
+        + OverCapacityWeight * overCapacityPenalty;
+    return {combinedBalanceCost, total};
 }
 
 void optimizeFleetAssignments(const Event &event,
                               EventRound &round,
                               const DistanceMatrix &distances,
+                              const EventCargoEstimate &cargoEstimate,
                               bool relaxClaimLimits)
 {
     std::map<EntityId, std::vector<EventTask>> assignments;
@@ -282,9 +364,11 @@ void optimizeFleetAssignments(const Event &event,
             candidateAssignments[firstTeam.id] = firstTasks;
             candidateAssignments[secondTeam.id] = secondTasks;
             const auto candidateCost = assignmentBalanceCost(event, activeTeams, candidateAssignments,
-                round, distances, round.dropoffAvailability, allSpeedsSpecified, includeIdleTeams);
+                round, distances, round.dropoffAvailability, cargoEstimate,
+                allSpeedsSpecified, includeIdleTeams);
             const auto oldCost = assignmentBalanceCost(event, activeTeams, assignments,
-                round, distances, round.dropoffAvailability, allSpeedsSpecified, includeIdleTeams);
+                round, distances, round.dropoffAvailability, cargoEstimate,
+                allSpeedsSpecified, includeIdleTeams);
             const bool improves = candidateCost.first + Tolerance < oldCost.first
                 || (std::abs(candidateCost.first - oldCost.first) <= Tolerance
                     && candidateCost.second + Tolerance < oldCost.second);
@@ -398,7 +482,8 @@ std::optional<double> currentRouteDistance(const Team &team,
 } // namespace
 
 EventOptimizationResult EventOptimizer::assignInitial(
-    const Event &event, const EventRound &input, const DistanceMatrix &distances) const
+    const Event &event, const EventRound &input, const DistanceMatrix &distances,
+    EventCargoEstimate cargoEstimate) const
 {
     EventOptimizationResult result;
     result.round = input;
@@ -549,7 +634,7 @@ EventOptimizationResult EventOptimizer::assignInitial(
         remaining.erase(best->stationId);
     }
 
-    optimizeFleetAssignments(event, result.round, distances, mustRelaxClaimLimit);
+    optimizeFleetAssignments(event, result.round, distances, cargoEstimate, mustRelaxClaimLimit);
     result.unclaimedContractsByStation = calculateUnclaimed(result.round);
     if (!result.unclaimedContractsByStation.empty()) {
         result.warnings.emplace_back(
@@ -711,7 +796,7 @@ EventOptimizationResult EventOptimizer::refresh(
                 const double flightMinutes = *distance.totalGm
                     / (4.5 * ship->travelSpeed100kKmPerSec);
                 result.teamEstimatedReturnMinutes[team.id] = flightMinutes
-                    + team.stopoverBiasMinutes * static_cast<double>(stops.size());
+                    + estimatedExtraMinutesPerStop(team) * static_cast<double>(stops.size());
             }
         }
         // The first team vessel represents this team's shared route on the map.

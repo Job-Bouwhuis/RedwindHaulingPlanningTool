@@ -47,14 +47,17 @@ void drawArrow(QPainter &painter, const QPointF &start, const QPointF &end,
                const QColor &color, qreal scale)
 {
     const QLineF line(start, end);
-    if (line.length() < 1.0) return;
+    if (line.length() < 20.0 * scale) return;
     const QPointF direction = (end - start) / line.length();
     const QPointF normal{-direction.y(), direction.x()};
-    const QPointF tip = end - direction * (13.0 * scale);
-    const QPolygonF arrow{tip, tip - direction * (12.0 * scale) + normal * (5.0 * scale),
-                          tip - direction * (12.0 * scale) - normal * (5.0 * scale)};
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(color);
+    const QPointF tip = line.pointAt(0.58);
+    const double length = std::min(24.0 * scale, std::max(14.0 * scale, line.length() * 0.28));
+    const double halfWidth = length * 0.52;
+    const QPointF base = tip - direction * length;
+    const QPolygonF arrow{tip, base + normal * halfWidth, base - normal * halfWidth};
+    painter.setBrush(color.lighter(155));
+    painter.setPen(QPen(QColor{2, 8, 14, 240}, 3.2 * scale,
+                        Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.drawPolygon(arrow);
 }
 

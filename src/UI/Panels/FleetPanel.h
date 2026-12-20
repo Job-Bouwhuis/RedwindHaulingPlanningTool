@@ -36,6 +36,7 @@ private:
     void addShip();
     void addShipFromPrefab();
     void saveSelectedShipAsPrefab();
+    void manageShipPrefabs();
     void showQuickAddDialog();
     void saveSelectedShipAsQuickAdd();
     void quickAddSavedShip();

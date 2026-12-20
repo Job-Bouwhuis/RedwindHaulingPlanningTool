@@ -91,6 +91,13 @@ ValidationResult validate(const Team &team)
     if (!std::isfinite(team.stopoverBiasMinutes) || team.stopoverBiasMinutes < 0.0) {
         result.errors.emplace_back("Team stopover time bias must be finite and non-negative");
     }
+    if (team.boxMonkeyCount < 0) {
+        result.errors.emplace_back("Team box monkey count must not be negative");
+    }
+    if (!std::isfinite(team.cargoHandlingMinutesPerStop)
+        || team.cargoHandlingMinutesPerStop < 0.0) {
+        result.errors.emplace_back("Team cargo handling time must be finite and non-negative");
+    }
     std::unordered_set<EntityId> shipIds;
     for (const auto &shipId : team.shipIds) {
         requireId(shipId, "Team ship", result);

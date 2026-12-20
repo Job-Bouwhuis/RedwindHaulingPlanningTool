@@ -74,6 +74,8 @@ struct Team {
     int maxStationsPerRound = 1;
     std::string leadName;
     double stopoverBiasMinutes = 0.0;
+    int boxMonkeyCount = 0;
+    double cargoHandlingMinutesPerStop = 5.0;
 };
 
 enum class TeamProgressState {

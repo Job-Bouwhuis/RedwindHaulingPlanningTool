@@ -129,12 +129,14 @@ EventModePanel::EventModePanel(ContractPanel *contractPanel,
     teamButtons->addWidget(refreshButton);
     teamLayout->addLayout(teamButtons);
     teamConfigTable_ = new QTableWidget(teamPage);
-    teamConfigTable_->setColumnCount(4);
-    teamConfigTable_->setHorizontalHeaderLabels({tr("Team lead"), tr("Ship owner/name"), tr("Ship prefab"), tr("Extra min / stop")});
+    teamConfigTable_->setColumnCount(6);
+    teamConfigTable_->setHorizontalHeaderLabels({tr("Team lead"), tr("Ship owner/name"), tr("Ship prefab"), tr("Pilot extra min / stop"), tr("Box monkeys"), tr("Handling min / stop")});
     teamConfigTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     teamConfigTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     teamConfigTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     teamConfigTable_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    teamConfigTable_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+    teamConfigTable_->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
     teamConfigTable_->verticalHeader()->setVisible(false);
     teamLayout->addWidget(teamConfigTable_, 1);
 
@@ -245,14 +247,17 @@ EventModePanel::EventModePanel(ContractPanel *contractPanel,
         appendTeamRow(teamSettings.value(QStringLiteral("lead")).toString(),
                       teamSettings.value(QStringLiteral("owner")).toString(),
                       teamSettings.value(QStringLiteral("prefabId")).toString(),
-                      teamSettings.value(QStringLiteral("stopoverBiasMinutes"), 0.0).toDouble());
+                      teamSettings.value(QStringLiteral("stopoverBiasMinutes"), 0.0).toDouble(),
+                      teamSettings.value(QStringLiteral("boxMonkeyCount"), 0).toInt(),
+                      teamSettings.value(QStringLiteral("cargoHandlingMinutesPerStop"), 5.0).toDouble());
     }
     teamSettings.endArray();
     refreshProfiles();
 }
 
 void EventModePanel::appendTeamRow(const QString &lead, const QString &owner,
-                                   const QString &prefabId, double stopoverBiasMinutes)
+                                   const QString &prefabId, double stopoverBiasMinutes,
+                                   int boxMonkeyCount, double cargoHandlingMinutesPerStop)
 {
     const int row = teamConfigTable_->rowCount();
     teamConfigTable_->insertRow(row);
@@ -278,6 +283,20 @@ void EventModePanel::appendTeamRow(const QString &lead, const QString &owner,
     stopover->setToolTip(tr("Extra minutes added for each pickup and dropoff stop to account for pilot landing/takeoff time."));
     teamConfigTable_->setCellWidget(row, 3, stopover);
     connect(stopover, &QDoubleSpinBox::valueChanged, this, [this](double) { rebuildTeamsFromTable(); });
+    auto *boxMonkeys = new QSpinBox(teamConfigTable_);
+    boxMonkeys->setRange(0, 100);
+    boxMonkeys->setValue(std::clamp(boxMonkeyCount, 0, 100));
+    boxMonkeys->setToolTip(tr("Box monkeys assigned to this team, excluding the pilot. At three or more, the pilot does not contribute to cargo handling."));
+    teamConfigTable_->setCellWidget(row, 4, boxMonkeys);
+    connect(boxMonkeys, &QSpinBox::valueChanged, this, [this](int) { rebuildTeamsFromTable(); });
+    auto *handling = new QDoubleSpinBox(teamConfigTable_);
+    handling->setRange(0.0, 240.0);
+    handling->setDecimals(1);
+    handling->setSingleStep(0.5);
+    handling->setValue(std::clamp(cargoHandlingMinutesPerStop, 0.0, 240.0));
+    handling->setToolTip(tr("Base cargo handling time per pickup/dropoff. Each box monkey removes 60 seconds; the pilot removes 30 seconds only when the team has fewer than three box monkeys."));
+    teamConfigTable_->setCellWidget(row, 5, handling);
+    connect(handling, &QDoubleSpinBox::valueChanged, this, [this](double) { rebuildTeamsFromTable(); });
 }
 
 void EventModePanel::refreshProfiles()
@@ -340,6 +359,12 @@ void EventModePanel::saveEventProfile()
             {QStringLiteral("stopoverBiasMinutes"),
              qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 3))
                  ? qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 3))->value() : 0.0},
+            {QStringLiteral("boxMonkeyCount"),
+             qobject_cast<QSpinBox *>(teamConfigTable_->cellWidget(row, 4))
+                 ? qobject_cast<QSpinBox *>(teamConfigTable_->cellWidget(row, 4))->value() : 0},
+            {QStringLiteral("cargoHandlingMinutesPerStop"),
+             qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 5))
+                 ? qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 5))->value() : 5.0},
         });
     }
     QSettings settings;
@@ -401,7 +426,9 @@ void EventModePanel::loadEventProfile()
         appendTeamRow(team.value(QStringLiteral("lead")).toString(),
                       team.value(QStringLiteral("owner")).toString(),
                       team.value(QStringLiteral("prefabId")).toString(),
-                      team.value(QStringLiteral("stopoverBiasMinutes"), 0.0).toDouble());
+                      team.value(QStringLiteral("stopoverBiasMinutes"), 0.0).toDouble(),
+                      team.value(QStringLiteral("boxMonkeyCount"), 0).toInt(),
+                      team.value(QStringLiteral("cargoHandlingMinutesPerStop"), 5.0).toDouble());
     }
     startingStation_->setEnabled(!automaticStarts_->isChecked());
     rebuildTeamsFromTable();
@@ -435,6 +462,8 @@ void EventModePanel::rebuildTeamsFromTable()
         auto *ownerItem = teamConfigTable_->item(row, 1);
         auto *combo = qobject_cast<QComboBox *>(teamConfigTable_->cellWidget(row, 2));
         auto *stopover = qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 3));
+        auto *boxMonkeys = qobject_cast<QSpinBox *>(teamConfigTable_->cellWidget(row, 4));
+        auto *handling = qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 5));
         if (!combo || combo->currentData().toString().isEmpty()) continue;
         const auto prefabId = toUtf8(combo->currentData().toString());
         const auto prefab = std::find_if(prefabs.begin(), prefabs.end(), [&](const auto &candidate) { return candidate.id == prefabId; });
@@ -465,6 +494,8 @@ void EventModePanel::rebuildTeamsFromTable()
         pyro::core::Team team{teamId, ownerName, {shipId}, starting, stationLimit_->value(), {}};
         team.leadName = leadItem ? toUtf8(leadItem->text()) : std::string{};
         team.stopoverBiasMinutes = stopover ? stopover->value() : 0.0;
+        team.boxMonkeyCount = boxMonkeys ? boxMonkeys->value() : 0;
+        team.cargoHandlingMinutesPerStop = handling ? handling->value() : 5.0;
         event_.teams.push_back(std::move(team));
     }
     QSettings teamSettings;
@@ -477,6 +508,10 @@ void EventModePanel::rebuildTeamsFromTable()
             teamSettings.setValue(QStringLiteral("prefabId"), combo->currentData().toString());
         if (const auto *stopover = qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 3)))
             teamSettings.setValue(QStringLiteral("stopoverBiasMinutes"), stopover->value());
+        if (const auto *boxMonkeys = qobject_cast<QSpinBox *>(teamConfigTable_->cellWidget(row, 4)))
+            teamSettings.setValue(QStringLiteral("boxMonkeyCount"), boxMonkeys->value());
+        if (const auto *handling = qobject_cast<QDoubleSpinBox *>(teamConfigTable_->cellWidget(row, 5)))
+            teamSettings.setValue(QStringLiteral("cargoHandlingMinutesPerStop"), handling->value());
     }
     teamSettings.endArray();
     round_.reset();
@@ -493,12 +528,12 @@ void EventModePanel::rebuildTeamsFromTable()
 
 void EventModePanel::scheduleOptimization()
 {
-    if (!event_.teams.empty()) optimizationTimer_->start();
+    if (active_ && !event_.teams.empty()) optimizationTimer_->start();
 }
 
 void EventModePanel::optimizeAssignments()
 {
-    if (event_.teams.empty()) return;
+    if (!active_ || event_.teams.empty()) return;
     for (auto &team : event_.teams) {
         team.maxStationsPerRound = stationLimit_->value();
         if (automaticStarts_->isChecked()) {
@@ -513,7 +548,8 @@ void EventModePanel::optimizeAssignments()
     input.id = newEntityId();
     input.contractAvailability = contractPanel_->contractSet();
     input.dropoffAvailability = contractPanel_->dropoffSet();
-    result_ = optimizer_.assignInitial(event_, input, pyro::core::pyroDistanceMatrix());
+    result_ = optimizer_.assignInitial(event_, input, pyro::core::pyroDistanceMatrix(),
+        {contractPanel_->maxBoxSizeScu(), contractPanel_->estimatedBoxesPerContract()});
     exportButton_->setEnabled(true);
     round_ = result_->round;
     renderTeamList();
@@ -650,6 +686,7 @@ void EventModePanel::renderUnclaimed()
 
 void EventModePanel::updateMap()
 {
+    if (!active_) return;
     if (result_) {
         mapWidget_->setRoutePlan(result_->routePlan);
         const int row = teamSelector_->currentRow();
@@ -694,10 +731,12 @@ void EventModePanel::previewExport()
     auto *buttons = new QHBoxLayout;
     auto *saveButton = new QPushButton(tr("Save PNG…"), &dialog);
     auto *copyButton = new QPushButton(tr("Copy Image to Clipboard"), &dialog);
+    auto *copyTextButton = new QPushButton(tr("Copy Route Text"), &dialog);
     auto *closeButton = new QPushButton(tr("Close"), &dialog);
     buttons->addStretch(1);
     buttons->addWidget(saveButton);
     buttons->addWidget(copyButton);
+    buttons->addWidget(copyTextButton);
     buttons->addWidget(closeButton);
     layout->addLayout(buttons);
 
@@ -723,16 +762,54 @@ void EventModePanel::previewExport()
         message->setText(tr("Event team routes copied to the clipboard."));
         showStatus(tr("Copied event team routes to clipboard."));
     });
+    connect(copyTextButton, &QPushButton::clicked, this, [this, message] {
+        QStringList teamRoutes;
+        for (const auto &team : event_.teams) {
+            const auto route = std::find_if(result_->routePlan.shipRoutes.begin(),
+                result_->routePlan.shipRoutes.end(), [&](const pyro::core::ShipRoute &entry) {
+                    return !team.shipIds.empty() && entry.shipId == team.shipIds.front();
+                });
+
+            QStringList stations;
+            if (route != result_->routePlan.shipRoutes.end()) {
+                if (route->route.startingStationId) {
+                    stations.push_back(stationName(*route->route.startingStationId));
+                }
+                for (const auto &stop : route->route.stops) {
+                    stations.push_back(stationName(stop.stationId));
+                }
+            }
+            if (!stations.isEmpty()) {
+                teamRoutes.push_back(tr("Team %1: %2")
+                    .arg(fromUtf8(team.name), stations.join(QStringLiteral("->"))));
+            }
+        }
+
+        if (teamRoutes.isEmpty()) {
+            message->setText(tr("There are no assigned team routes to copy."));
+            return;
+        }
+        QApplication::clipboard()->setText(teamRoutes.join(QLatin1Char('\n')));
+        message->setText(tr("Team route text copied to the clipboard."));
+        showStatus(tr("Copied team route text to clipboard."));
+    });
     connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
     dialog.exec();
 }
 
 void EventModePanel::activate()
 {
+    active_ = true;
     updateMap();
     renderTasks();
     renderUnclaimed();
     scheduleOptimization();
+}
+
+void EventModePanel::deactivate()
+{
+    active_ = false;
+    optimizationTimer_->stop();
 }
 
 void EventModePanel::contractsChanged()
